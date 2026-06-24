@@ -64,6 +64,13 @@ interface Particle {
   maxLife: number;
 }
 
+interface BoxCollider {
+  x: number;
+  z: number;
+  halfX: number;
+  halfZ: number;
+}
+
 const canvasElement = document.querySelector<HTMLCanvasElement>("#game");
 if (!canvasElement) {
   throw new Error("Missing #game canvas");
@@ -217,17 +224,20 @@ const game = {
   messageTimer: 0,
   combatGraceTimer: 0,
   playerDamageCooldown: 0,
+  shopStartCooldownTimer: 0,
 };
 
 const keys = new Set<string>();
 const playerVelocity = new THREE.Vector3();
 const weaponRig = new THREE.Group();
 const weaponParts: THREE.Object3D[] = [];
+const obstacleColliders: BoxCollider[] = [];
 let yaw = 0;
 let pitch = 0;
 let pointerLocked = false;
 let pointerLockBlocked = false;
 let pointerLockWarningShown = false;
+let primaryFireHeld = false;
 
 const materials = createMaterials();
 buildWorld();
@@ -256,11 +266,18 @@ window.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("keyup", (event) => keys.delete(event.code));
-canvas.addEventListener("click", () => {
-  if (game.phase === "combat") {
-    requestPointerLock();
-    attack();
-  }
+window.addEventListener("mouseup", () => {
+  primaryFireHeld = false;
+});
+window.addEventListener("blur", () => {
+  primaryFireHeld = false;
+  keys.clear();
+});
+canvas.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || game.phase !== "combat") return;
+  primaryFireHeld = true;
+  requestPointerLock();
+  attack();
 });
 hud.startWaveButton.addEventListener("click", startWave);
 hud.restartButton.addEventListener("click", resetGame);
@@ -376,6 +393,12 @@ function buildWorld() {
     crate.castShadow = true;
     crate.receiveShadow = true;
     scene.add(crate);
+    obstacleColliders.push({
+      x: crate.position.x,
+      z: crate.position.z,
+      halfX: 1.55,
+      halfZ: 1.55,
+    });
   }
 
   const sign = new THREE.Mesh(new THREE.BoxGeometry(8, 2.2, 0.3), new THREE.MeshStandardMaterial({ color: 0xf9c74f, roughness: 0.52 }));
@@ -445,18 +468,26 @@ function refreshWeaponModel() {
     const armGeometry = new THREE.CapsuleGeometry(0.085, 0.4, 6, 12);
     const skin = new THREE.MeshStandardMaterial({ color: 0xf2b98b, roughness: 0.62 });
 
-    const left = new THREE.Mesh(fistGeometry, skin);
-    left.position.set(-0.28, -0.02, 0);
-    left.scale.set(1.2, 0.9, 1);
-    const rightFist = left.clone();
-    rightFist.position.x = 0.18;
-    rightFist.position.z = -0.05;
+    for (const handConfig of [
+      { x: -0.24, z: 0.05, roll: 0.16 },
+      { x: 0.24, z: -0.02, roll: -0.16 },
+    ]) {
+      const hand = new THREE.Group();
+      hand.position.set(handConfig.x, -0.02, handConfig.z);
+      hand.rotation.z = handConfig.roll;
 
-    const arm = new THREE.Mesh(armGeometry, skin);
-    arm.rotation.x = Math.PI / 2;
-    arm.position.set(0.22, -0.12, 0.2);
+      const fist = new THREE.Mesh(fistGeometry, skin);
+      fist.position.set(0, 0, -0.18);
+      fist.scale.set(1.2, 0.9, 1);
+      hand.add(fist);
 
-    weaponParts.push(left, rightFist, arm);
+      const forearm = new THREE.Mesh(armGeometry, skin);
+      forearm.rotation.x = Math.PI / 2;
+      forearm.position.set(0, -0.12, 0.1);
+      hand.add(forearm);
+
+      weaponParts.push(hand);
+    }
   } else if (game.weaponId === "knife") {
     const grip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.46), materials.weaponGrip);
     grip.position.set(0.1, -0.1, 0.16);
@@ -496,7 +527,10 @@ function refreshWeaponModel() {
 }
 
 function startWave() {
+  if (game.phase !== "shop" || game.shopStartCooldownTimer > 0) return;
+
   game.phase = "combat";
+  primaryFireHeld = false;
   game.combatGraceTimer = 2.35;
   game.waveKills = 0;
   game.waveEarnings = 0;
@@ -519,6 +553,8 @@ function resetGame() {
   game.weaponId = "fists";
   game.ownedWeapons = new Set<WeaponId>(["fists"]);
   game.attackTimer = 0;
+  game.shopStartCooldownTimer = 0;
+  primaryFireHeld = false;
   game.totalKills = 0;
   game.waveKills = 0;
   game.waveEarnings = 0;
@@ -562,6 +598,7 @@ function spawnWave(wave: number) {
     const gear = chooseChickenGear(wave, i);
     const chicken = createChicken(wave, gear);
     chicken.group.position.set(x, 0, z);
+    faceChickenAt(chicken, camera.position);
     game.chickens.push(chicken);
     scene.add(chicken.group);
   }
@@ -593,7 +630,7 @@ function createChicken(wave: number, gear: ChickenGear): Chicken {
 
   const beak = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.34, 4), materials.beak);
   beak.position.set(0, 1.35, -0.82);
-  beak.rotation.x = Math.PI / 2;
+  beak.rotation.x = -Math.PI / 2;
   beak.rotation.z = Math.PI / 4;
   beak.castShadow = true;
   group.add(beak);
@@ -687,6 +724,9 @@ function tick() {
 
   if (game.phase === "combat") {
     updatePlayer(delta);
+    if (primaryFireHeld && game.weaponId === "rifle") {
+      attack();
+    }
     updateChickens(delta);
     updateProjectiles(delta);
     checkWaveComplete();
@@ -703,6 +743,11 @@ function updateTimers(delta: number) {
   game.messageTimer = Math.max(0, game.messageTimer - delta);
   game.combatGraceTimer = Math.max(0, game.combatGraceTimer - delta);
   game.playerDamageCooldown = Math.max(0, game.playerDamageCooldown - delta);
+  const previousShopCooldown = game.shopStartCooldownTimer;
+  game.shopStartCooldownTimer = Math.max(0, game.shopStartCooldownTimer - delta);
+  if (game.phase === "shop" && (previousShopCooldown > 0 || game.shopStartCooldownTimer > 0)) {
+    updateStartWaveButton();
+  }
 
   hud.damageVignette.classList.toggle("visible", game.damageFlashTimer > 0);
   if (game.messageTimer <= 0) {
@@ -728,7 +773,93 @@ function updatePlayer(delta: number) {
   camera.position.addScaledVector(playerVelocity, delta);
   camera.position.x = THREE.MathUtils.clamp(camera.position.x, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
   camera.position.z = THREE.MathUtils.clamp(camera.position.z, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
+  resolvePositionAgainstObstacles(camera.position, playerRadius);
+  resolvePlayerChickenCollisions();
+  camera.position.x = THREE.MathUtils.clamp(camera.position.x, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
+  camera.position.z = THREE.MathUtils.clamp(camera.position.z, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
   camera.position.y = playerHeight + Math.sin(clock.elapsedTime * 9) * Math.min(playerVelocity.length() / 40, 0.045);
+}
+
+function faceChickenAt(chicken: Chicken, target: THREE.Vector3) {
+  const dx = target.x - chicken.group.position.x;
+  const dz = target.z - chicken.group.position.z;
+  if (dx * dx + dz * dz < 0.0001) return;
+
+  chicken.group.rotation.x = 0;
+  chicken.group.rotation.y = Math.atan2(-dx, -dz);
+}
+
+function chickenRadius(chicken: Chicken) {
+  return 0.78 * chicken.group.scale.x;
+}
+
+function resolvePositionAgainstObstacles(position: THREE.Vector3, radius: number) {
+  for (const collider of obstacleColliders) {
+    resolveCircleBox(position, radius, collider);
+  }
+}
+
+function resolveCircleBox(position: THREE.Vector3, radius: number, collider: BoxCollider) {
+  const closestX = THREE.MathUtils.clamp(position.x, collider.x - collider.halfX, collider.x + collider.halfX);
+  const closestZ = THREE.MathUtils.clamp(position.z, collider.z - collider.halfZ, collider.z + collider.halfZ);
+  let dx = position.x - closestX;
+  let dz = position.z - closestZ;
+  let distanceSq = dx * dx + dz * dz;
+
+  if (distanceSq >= radius * radius) return;
+
+  if (distanceSq < 0.0001) {
+    const left = Math.abs(position.x - (collider.x - collider.halfX));
+    const rightSide = Math.abs(collider.x + collider.halfX - position.x);
+    const top = Math.abs(position.z - (collider.z - collider.halfZ));
+    const bottom = Math.abs(collider.z + collider.halfZ - position.z);
+    const smallest = Math.min(left, rightSide, top, bottom);
+
+    if (smallest === left) {
+      dx = -1;
+      dz = 0;
+      distanceSq = 1;
+    } else if (smallest === rightSide) {
+      dx = 1;
+      dz = 0;
+      distanceSq = 1;
+    } else if (smallest === top) {
+      dx = 0;
+      dz = -1;
+      distanceSq = 1;
+    } else {
+      dx = 0;
+      dz = 1;
+      distanceSq = 1;
+    }
+  }
+
+  const distance = Math.sqrt(distanceSq);
+  const push = radius - distance;
+  position.x += (dx / distance) * push;
+  position.z += (dz / distance) * push;
+}
+
+function resolvePlayerChickenCollisions() {
+  for (const chicken of game.chickens) {
+    if (!chicken.alive) continue;
+
+    const minDistance = playerRadius + chickenRadius(chicken);
+    const dx = camera.position.x - chicken.group.position.x;
+    const dz = camera.position.z - chicken.group.position.z;
+    let distanceSq = dx * dx + dz * dz;
+    if (distanceSq >= minDistance * minDistance) continue;
+
+    if (distanceSq < 0.0001) {
+      camera.position.x += minDistance;
+      continue;
+    }
+
+    const distance = Math.sqrt(distanceSq);
+    const push = minDistance - distance;
+    camera.position.x += (dx / distance) * push;
+    camera.position.z += (dz / distance) * push;
+  }
 }
 
 function updateChickens(delta: number) {
@@ -761,8 +892,10 @@ function updateChickens(delta: number) {
     chicken.group.position.addScaledVector(chicken.velocity, delta);
     chicken.group.position.x = THREE.MathUtils.clamp(chicken.group.position.x, -arenaHalfSize + 1.5, arenaHalfSize - 1.5);
     chicken.group.position.z = THREE.MathUtils.clamp(chicken.group.position.z, -arenaHalfSize + 1.5, arenaHalfSize - 1.5);
-    chicken.group.lookAt(playerPosition.x, 0, playerPosition.z);
-    chicken.group.rotation.x = 0;
+    resolvePositionAgainstObstacles(chicken.group.position, chickenRadius(chicken));
+    chicken.group.position.x = THREE.MathUtils.clamp(chicken.group.position.x, -arenaHalfSize + 1.5, arenaHalfSize - 1.5);
+    chicken.group.position.z = THREE.MathUtils.clamp(chicken.group.position.z, -arenaHalfSize + 1.5, arenaHalfSize - 1.5);
+    faceChickenAt(chicken, playerPosition);
     chicken.group.rotation.z = Math.sin(clock.elapsedTime * 14 + chicken.bobSeed) * 0.035;
     chicken.body.position.y = 0.78 + Math.sin(clock.elapsedTime * 11 + chicken.bobSeed) * 0.075;
     chicken.head.rotation.x = Math.sin(clock.elapsedTime * 9 + chicken.bobSeed) * 0.1;
@@ -778,6 +911,54 @@ function updateChickens(delta: number) {
       chicken.shootTimer = chicken.gear === "rifle" ? 0.68 : 1.18;
       fireEnemyProjectile(chicken, direction);
     }
+  }
+
+  resolveChickenSeparation();
+}
+
+function resolveChickenSeparation() {
+  for (let i = 0; i < game.chickens.length; i += 1) {
+    const a = game.chickens[i];
+    if (!a?.alive) continue;
+
+    for (let j = i + 1; j < game.chickens.length; j += 1) {
+      const b = game.chickens[j];
+      if (!b?.alive) continue;
+
+      const minDistance = chickenRadius(a) + chickenRadius(b);
+      let dx = a.group.position.x - b.group.position.x;
+      let dz = a.group.position.z - b.group.position.z;
+      let distanceSq = dx * dx + dz * dz;
+      if (distanceSq >= minDistance * minDistance) continue;
+
+      if (distanceSq < 0.0001) {
+        const angle = ((a.id * 12.9898 + b.id * 78.233) % 1) * Math.PI * 2;
+        dx = Math.cos(angle);
+        dz = Math.sin(angle);
+        distanceSq = 1;
+      }
+
+      const distance = Math.sqrt(distanceSq);
+      const push = (minDistance - distance) * 0.5;
+      const nx = dx / distance;
+      const nz = dz / distance;
+      a.group.position.x += nx * push;
+      a.group.position.z += nz * push;
+      b.group.position.x -= nx * push;
+      b.group.position.z -= nz * push;
+
+      a.velocity.x += nx * 0.25;
+      a.velocity.z += nz * 0.25;
+      b.velocity.x -= nx * 0.25;
+      b.velocity.z -= nz * 0.25;
+    }
+  }
+
+  for (const chicken of game.chickens) {
+    if (!chicken.alive) continue;
+    resolvePositionAgainstObstacles(chicken.group.position, chickenRadius(chicken));
+    chicken.group.position.x = THREE.MathUtils.clamp(chicken.group.position.x, -arenaHalfSize + 1.5, arenaHalfSize - 1.5);
+    chicken.group.position.z = THREE.MathUtils.clamp(chicken.group.position.z, -arenaHalfSize + 1.5, arenaHalfSize - 1.5);
   }
 }
 
@@ -1015,6 +1196,7 @@ function damagePlayer(amount: number, message: string) {
 
   if (game.health <= 0) {
     game.phase = "gameover";
+    primaryFireHeld = false;
     releasePointerLock();
     hud.gameOverTitle.textContent = `Flattened on Wave ${numberFormat.format(game.wave)}`;
     hud.gameOverOverlay.classList.remove("hidden");
@@ -1027,8 +1209,10 @@ function checkWaveComplete() {
   if (game.chickens.some((chicken) => chicken.alive)) return;
 
   game.phase = "shop";
+  primaryFireHeld = false;
   game.wave += 1;
   game.health = Math.min(game.maxHealth, game.health + 22);
+  game.shopStartCooldownTimer = 1.6;
   releasePointerLock();
   renderShop();
   updateHud();
@@ -1044,7 +1228,7 @@ function renderShop() {
     ? "You are broke, surrounded, and armed with hands. The poultry market opens after the first wave."
     : `${numberFormat.format(game.waveKills)} chickens sold for ${moneyFormat.format(game.waveEarnings)}. Current cash: <strong>${moneyFormat.format(game.cash)}</strong>.`;
   hud.forecast.textContent = nextWaveForecast(game.wave);
-  hud.startWaveButton.textContent = game.wave === 1 ? "Start Wave 1" : `Start Wave ${numberFormat.format(game.wave)}`;
+  updateStartWaveButton();
 
   const shopItems = createShopItems();
   hud.shopGrid.innerHTML = "";
@@ -1098,6 +1282,17 @@ function renderShop() {
     card.append(button);
     hud.shopGrid.append(card);
   }
+}
+
+function updateStartWaveButton() {
+  if (game.shopStartCooldownTimer > 0) {
+    hud.startWaveButton.disabled = true;
+    hud.startWaveButton.textContent = `Shop opens in ${Math.ceil(game.shopStartCooldownTimer)}`;
+    return;
+  }
+
+  hud.startWaveButton.disabled = false;
+  hud.startWaveButton.textContent = game.wave === 1 ? "Start Wave 1" : `Start Wave ${numberFormat.format(game.wave)}`;
 }
 
 function createShopItems(): ShopItem[] {
