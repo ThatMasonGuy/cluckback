@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cluckback</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game"></canvas>
+      <div id="hud" class="hud">
+        <div class="brand">
+          <strong>Cluckback</strong>
+          <span id="waveLabel">Wave 1</span>
+        </div>
+        <div class="meters">
+          <div class="meter">
+            <span>Health</span>
+            <div><i id="healthBar"></i></div>
+            <b id="healthText">100</b>
+          </div>
+          <div class="meter">
+            <span>Armor</span>
+            <div><i id="armorBar"></i></div>
+            <b id="armorText">0</b>
+          </div>
+        </div>
+        <div class="readouts">
+          <span id="cashText">$0</span>
+          <span id="weaponText">Fists</span>
+          <span id="enemyText">0 chickens</span>
+        </div>
+      </div>
+      <div id="statusToast" class="status-toast"></div>
+      <div id="crosshair" class="crosshair"><span></span></div>
+      <div id="damageVignette" class="damage-vignette"></div>
+      <div id="shopOverlay" class="shop-overlay">
+        <div class="shop-shell">
+          <section class="shop-hero">
+            <p id="shopKicker">Poultry liquidation complete</p>
+            <h1 id="shopTitle">Cluckback</h1>
+            <div id="waveSummary" class="wave-summary"></div>
+          </section>
+          <section class="shop-grid" id="shopGrid"></section>
+          <section class="shop-footer">
+            <div id="forecast" class="forecast"></div>
+            <button id="startWaveButton" class="primary-button" type="button">Start Wave</button>
+          </section>
+        </div>
+      </div>
+      <div id="gameOverOverlay" class="game-over-overlay hidden">
+        <div class="game-over-panel">
+          <p>The chickens repossessed your knees.</p>
+          <h2 id="gameOverTitle">Wave 1</h2>
+          <button id="restartButton" class="primary-button" type="button">Try Again</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
