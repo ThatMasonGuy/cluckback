@@ -220,6 +220,47 @@ button {
   transform: translateX(-50%) translateY(0);
 }
 
+.ammo-panel {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  z-index: 5;
+  min-width: 154px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(28, 30, 39, 0.86), rgba(13, 14, 19, 0.8));
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(16px);
+  pointer-events: none;
+}
+
+.ammo-panel span {
+  display: block;
+  color: rgba(255, 248, 232, 0.62);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ammo-panel strong {
+  display: block;
+  margin-top: 5px;
+  font-size: 24px;
+  line-height: 1;
+}
+
+.ammo-panel em {
+  display: block;
+  min-height: 16px;
+  margin-top: 6px;
+  color: var(--gold);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 800;
+}
+
 .damage-vignette {
   position: fixed;
   inset: 0;

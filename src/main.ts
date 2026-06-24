@@ -3,6 +3,7 @@ import * as THREE from "three";
 
 type GamePhase = "shop" | "combat" | "gameover";
 type WeaponId = "fists" | "knife" | "pistol" | "shotgun" | "rifle";
+type GunWeaponId = "pistol" | "shotgun" | "rifle";
 type ChickenGear = "peck" | "knife" | "pistol" | "rifle";
 
 interface Weapon {
@@ -16,6 +17,8 @@ interface Weapon {
   range: number;
   pellets?: number;
   spread?: number;
+  magazineSize?: number;
+  reloadTime?: number;
   description: string;
 }
 
@@ -86,6 +89,9 @@ const hud = {
   cashText: mustGet("#cashText"),
   weaponText: mustGet("#weaponText"),
   enemyText: mustGet("#enemyText"),
+  ammoLabel: mustGet("#ammoLabel"),
+  ammoText: mustGet("#ammoText"),
+  reloadText: mustGet("#reloadText"),
   shopOverlay: mustGet("#shopOverlay"),
   shopKicker: mustGet("#shopKicker"),
   shopTitle: mustGet("#shopTitle"),
@@ -135,6 +141,8 @@ const tmpVec = new THREE.Vector3();
 const arenaHalfSize = 34;
 const playerRadius = 0.72;
 const playerHeight = 1.72;
+const gravity = 17.5;
+const jumpVelocity = 6.8;
 
 const weapons: Record<WeaponId, Weapon> = {
   fists: {
@@ -170,6 +178,8 @@ const weapons: Record<WeaponId, Weapon> = {
     range: 58,
     spread: 0.012,
     pellets: 1,
+    magazineSize: 12,
+    reloadTime: 1.1,
     description: "A neat little answer to poultry with cutlery.",
   },
   shotgun: {
@@ -183,6 +193,8 @@ const weapons: Record<WeaponId, Weapon> = {
     range: 34,
     spread: 0.08,
     pellets: 7,
+    magazineSize: 6,
+    reloadTime: 1.55,
     description: "Excellent for meetings where every chicken attends.",
   },
   rifle: {
@@ -196,6 +208,8 @@ const weapons: Record<WeaponId, Weapon> = {
     range: 76,
     spread: 0.009,
     pellets: 1,
+    magazineSize: 30,
+    reloadTime: 1.65,
     description: "For when the coop invents combined arms doctrine.",
   },
 };
@@ -225,10 +239,20 @@ const game = {
   combatGraceTimer: 0,
   playerDamageCooldown: 0,
   shopStartCooldownTimer: 0,
+  reloadTimer: 0,
+  reloadDuration: 0,
+  reloadWeaponId: null as GunWeaponId | null,
+  ammo: {
+    pistol: 12,
+    shotgun: 6,
+    rifle: 30,
+  } as Record<GunWeaponId, number>,
 };
 
 const keys = new Set<string>();
 const playerVelocity = new THREE.Vector3();
+let playerVerticalVelocity = 0;
+let playerGrounded = true;
 const weaponRig = new THREE.Group();
 const weaponParts: THREE.Object3D[] = [];
 const obstacleColliders: BoxCollider[] = [];
@@ -259,7 +283,13 @@ document.addEventListener("pointerlockerror", () => {
   enablePointerLockFallback();
 });
 window.addEventListener("keydown", (event) => {
+  if (event.code === "Space") {
+    event.preventDefault();
+  }
   keys.add(event.code);
+  if (event.code === "KeyR") {
+    startReload();
+  }
   if (event.code === "Escape" && game.phase === "combat") {
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     showToast("Paused by panic. Click the arena to resume.");
@@ -469,8 +499,8 @@ function refreshWeaponModel() {
     const skin = new THREE.MeshStandardMaterial({ color: 0xf2b98b, roughness: 0.62 });
 
     for (const handConfig of [
-      { x: -0.24, z: 0.05, roll: 0.16 },
-      { x: 0.24, z: -0.02, roll: -0.16 },
+      { x: -0.34, z: 0.05, roll: 0.16 },
+      { x: 0.34, z: -0.02, roll: -0.16 },
     ]) {
       const hand = new THREE.Group();
       hand.position.set(handConfig.x, -0.02, handConfig.z);
@@ -531,6 +561,8 @@ function startWave() {
 
   game.phase = "combat";
   primaryFireHeld = false;
+  game.reloadTimer = 0;
+  game.reloadWeaponId = null;
   game.combatGraceTimer = 2.35;
   game.waveKills = 0;
   game.waveEarnings = 0;
@@ -554,12 +586,20 @@ function resetGame() {
   game.ownedWeapons = new Set<WeaponId>(["fists"]);
   game.attackTimer = 0;
   game.shopStartCooldownTimer = 0;
+  game.reloadTimer = 0;
+  game.reloadDuration = 0;
+  game.reloadWeaponId = null;
+  game.ammo.pistol = weapons.pistol.magazineSize ?? 12;
+  game.ammo.shotgun = weapons.shotgun.magazineSize ?? 6;
+  game.ammo.rifle = weapons.rifle.magazineSize ?? 30;
   primaryFireHeld = false;
   game.totalKills = 0;
   game.waveKills = 0;
   game.waveEarnings = 0;
   releasePointerLock();
   camera.position.set(0, playerHeight, 12);
+  playerVerticalVelocity = 0;
+  playerGrounded = true;
   yaw = 0;
   pitch = 0;
   applyCameraRotation();
@@ -591,17 +631,83 @@ function clearCombatEntities() {
 function spawnWave(wave: number) {
   const count = Math.min(4 + wave * 2, 30);
   for (let i = 0; i < count; i += 1) {
-    const angle = (i / count) * Math.PI * 2 + Math.random() * 0.34;
-    const radius = 20 + Math.random() * 10;
-    const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius;
     const gear = chooseChickenGear(wave, i);
     const chicken = createChicken(wave, gear);
-    chicken.group.position.set(x, 0, z);
+    const spawnPosition = findChickenSpawnPosition(i, count, chickenRadius(chicken));
+    chicken.group.position.copy(spawnPosition);
     faceChickenAt(chicken, camera.position);
     game.chickens.push(chicken);
     scene.add(chicken.group);
   }
+}
+
+function findChickenSpawnPosition(index: number, count: number, radius: number) {
+  const playerPosition = camera.position;
+  const playerForward = new THREE.Vector3();
+  camera.getWorldDirection(playerForward);
+  playerForward.y = 0;
+  if (playerForward.lengthSq() < 0.0001) playerForward.set(0, 0, -1);
+  playerForward.normalize();
+
+  const baseAngle = Math.atan2(playerForward.z, playerForward.x);
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const spread = THREE.MathUtils.degToRad(220);
+    const slot = (index + attempt * 0.37) / Math.max(1, count);
+    const angle = baseAngle - spread / 2 + slot * spread + (Math.random() - 0.5) * 0.42;
+    const distance = 19 + Math.random() * 12;
+    const candidate = new THREE.Vector3(
+      playerPosition.x + Math.cos(angle) * distance,
+      0,
+      playerPosition.z + Math.sin(angle) * distance,
+    );
+    candidate.x = THREE.MathUtils.clamp(candidate.x, -arenaHalfSize + 3, arenaHalfSize - 3);
+    candidate.z = THREE.MathUtils.clamp(candidate.z, -arenaHalfSize + 3, arenaHalfSize - 3);
+
+    if (isSpawnPositionClear(candidate, radius, playerForward)) {
+      return candidate;
+    }
+  }
+
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    const spread = THREE.MathUtils.degToRad(220);
+    const angle = baseAngle - spread / 2 + (attempt / 79) * spread;
+    const candidate = new THREE.Vector3(
+      playerPosition.x + Math.cos(angle) * 24,
+      0,
+      playerPosition.z + Math.sin(angle) * 24,
+    );
+    candidate.x = THREE.MathUtils.clamp(candidate.x, -arenaHalfSize + 3, arenaHalfSize - 3);
+    candidate.z = THREE.MathUtils.clamp(candidate.z, -arenaHalfSize + 3, arenaHalfSize - 3);
+    if (!circleIntersectsObstacles(candidate, radius + 0.55)) return candidate;
+  }
+
+  const fallback = new THREE.Vector3(
+    playerPosition.x + playerForward.x * 24,
+    0,
+    playerPosition.z + playerForward.z * 24,
+  );
+  fallback.x = THREE.MathUtils.clamp(fallback.x, -arenaHalfSize + 3, arenaHalfSize - 3);
+  fallback.z = THREE.MathUtils.clamp(fallback.z, -arenaHalfSize + 3, arenaHalfSize - 3);
+  resolvePositionAgainstObstacles(fallback, radius + 0.55);
+  return fallback;
+}
+
+function isSpawnPositionClear(position: THREE.Vector3, radius: number, playerForward: THREE.Vector3) {
+  const fromPlayer = position.clone().sub(camera.position);
+  fromPlayer.y = 0;
+  const distance = fromPlayer.length();
+  if (distance < 16) return false;
+
+  fromPlayer.normalize();
+  if (fromPlayer.dot(playerForward) < -0.12) return false;
+  if (circleIntersectsObstacles(position, radius + 0.55)) return false;
+
+  for (const chicken of game.chickens) {
+    if (!chicken.alive) continue;
+    if (chicken.group.position.distanceTo(position) < chickenRadius(chicken) + radius + 1.2) return false;
+  }
+
+  return true;
 }
 
 function chooseChickenGear(wave: number, index: number): ChickenGear {
@@ -628,10 +734,8 @@ function createChicken(wave: number, gear: ChickenGear): Chicken {
   head.castShadow = true;
   group.add(head);
 
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.34, 4), materials.beak);
-  beak.position.set(0, 1.35, -0.82);
-  beak.rotation.x = -Math.PI / 2;
-  beak.rotation.z = Math.PI / 4;
+  const beak = createBeakMesh();
+  beak.position.set(0, 1.35, -0.72);
   beak.castShadow = true;
   group.add(beak);
 
@@ -695,15 +799,45 @@ function createChicken(wave: number, gear: ChickenGear): Chicken {
   };
 }
 
+function createBeakMesh() {
+  const geometry = new THREE.BufferGeometry();
+  const vertices = new Float32Array([
+    0, 0, -0.42,
+    -0.18, 0.08, 0,
+    0.18, 0.08, 0,
+    -0.16, -0.07, 0.03,
+    0.16, -0.07, 0.03,
+  ]);
+  const indices = [
+    0, 1, 2,
+    0, 4, 3,
+    0, 3, 1,
+    0, 2, 4,
+    1, 3, 4,
+    1, 4, 2,
+  ];
+  geometry.setAttribute("position", new THREE.BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, materials.beak);
+}
+
 function addChickenGearModel(group: THREE.Group, gear: ChickenGear) {
   if (gear === "knife") {
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.32), materials.weaponGrip);
-    handle.position.set(0.58, 0.86, -0.34);
-    handle.rotation.set(0.3, 0.55, -0.4);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.07, 0.48), materials.knife);
-    blade.position.set(0.76, 0.86, -0.58);
-    blade.rotation.set(0.3, 0.55, -0.4);
-    group.add(handle, blade);
+    const knife = new THREE.Group();
+    knife.position.set(0.68, 0.9, -0.16);
+    knife.rotation.set(0.18, -0.58, -0.44);
+
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 0.3), materials.weaponGrip);
+    handle.position.z = 0.12;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.46), materials.knife);
+    blade.position.z = -0.26;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 4), materials.knife);
+    tip.position.z = -0.55;
+    tip.rotation.x = -Math.PI / 2;
+
+    knife.add(handle, blade, tip);
+    group.add(knife);
   }
 
   if (gear === "pistol" || gear === "rifle") {
@@ -743,6 +877,17 @@ function updateTimers(delta: number) {
   game.messageTimer = Math.max(0, game.messageTimer - delta);
   game.combatGraceTimer = Math.max(0, game.combatGraceTimer - delta);
   game.playerDamageCooldown = Math.max(0, game.playerDamageCooldown - delta);
+  if (game.reloadWeaponId) {
+    game.reloadTimer = Math.max(0, game.reloadTimer - delta);
+    if (game.reloadTimer <= 0) {
+      const weapon = weapons[game.reloadWeaponId];
+      game.ammo[game.reloadWeaponId] = weapon.magazineSize ?? game.ammo[game.reloadWeaponId];
+      game.reloadWeaponId = null;
+      game.reloadDuration = 0;
+      showToast("Reloaded.");
+    }
+    updateHud();
+  }
   const previousShopCooldown = game.shopStartCooldownTimer;
   game.shopStartCooldownTimer = Math.max(0, game.shopStartCooldownTimer - delta);
   if (game.phase === "shop" && (previousShopCooldown > 0 || game.shopStartCooldownTimer > 0)) {
@@ -770,14 +915,29 @@ function updatePlayer(delta: number) {
 
   const targetSpeed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 8.5 : 6.15;
   playerVelocity.lerp(moveIntent.multiplyScalar(targetSpeed), Math.min(1, delta * 12));
+  if (keys.has("Space") && playerGrounded) {
+    playerVerticalVelocity = jumpVelocity;
+    playerGrounded = false;
+  }
+
   camera.position.addScaledVector(playerVelocity, delta);
+  playerVerticalVelocity -= gravity * delta;
+  camera.position.y += playerVerticalVelocity * delta;
+  if (camera.position.y <= playerHeight) {
+    camera.position.y = playerHeight;
+    playerVerticalVelocity = 0;
+    playerGrounded = true;
+  }
+
   camera.position.x = THREE.MathUtils.clamp(camera.position.x, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
   camera.position.z = THREE.MathUtils.clamp(camera.position.z, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
   resolvePositionAgainstObstacles(camera.position, playerRadius);
   resolvePlayerChickenCollisions();
   camera.position.x = THREE.MathUtils.clamp(camera.position.x, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
   camera.position.z = THREE.MathUtils.clamp(camera.position.z, -arenaHalfSize + playerRadius + 1.2, arenaHalfSize - playerRadius - 1.2);
-  camera.position.y = playerHeight + Math.sin(clock.elapsedTime * 9) * Math.min(playerVelocity.length() / 40, 0.045);
+  if (playerGrounded) {
+    camera.position.y = playerHeight + Math.sin(clock.elapsedTime * 9) * Math.min(playerVelocity.length() / 40, 0.045);
+  }
 }
 
 function faceChickenAt(chicken: Chicken, target: THREE.Vector3) {
@@ -797,6 +957,60 @@ function resolvePositionAgainstObstacles(position: THREE.Vector3, radius: number
   for (const collider of obstacleColliders) {
     resolveCircleBox(position, radius, collider);
   }
+}
+
+function circleIntersectsObstacles(position: THREE.Vector3, radius: number) {
+  return obstacleColliders.some((collider) => circleIntersectsBox(position, radius, collider));
+}
+
+function circleIntersectsBox(position: THREE.Vector3, radius: number, collider: BoxCollider) {
+  const closestX = THREE.MathUtils.clamp(position.x, collider.x - collider.halfX, collider.x + collider.halfX);
+  const closestZ = THREE.MathUtils.clamp(position.z, collider.z - collider.halfZ, collider.z + collider.halfZ);
+  const dx = position.x - closestX;
+  const dz = position.z - closestZ;
+  return dx * dx + dz * dz < radius * radius;
+}
+
+function raycastObstacleDistance(origin: THREE.Vector3, direction: THREE.Vector3, range: number) {
+  let nearest: number | undefined;
+
+  for (const collider of obstacleColliders) {
+    const distance = raycastBox2D(origin, direction, collider);
+    if (distance === undefined || distance > range) continue;
+    if (nearest === undefined || distance < nearest) nearest = distance;
+  }
+
+  return nearest;
+}
+
+function raycastBox2D(origin: THREE.Vector3, direction: THREE.Vector3, collider: BoxCollider) {
+  const minX = collider.x - collider.halfX;
+  const maxX = collider.x + collider.halfX;
+  const minZ = collider.z - collider.halfZ;
+  const maxZ = collider.z + collider.halfZ;
+  let tMin = 0;
+  let tMax = Number.POSITIVE_INFINITY;
+
+  if (Math.abs(direction.x) < 0.0001) {
+    if (origin.x < minX || origin.x > maxX) return undefined;
+  } else {
+    const tx1 = (minX - origin.x) / direction.x;
+    const tx2 = (maxX - origin.x) / direction.x;
+    tMin = Math.max(tMin, Math.min(tx1, tx2));
+    tMax = Math.min(tMax, Math.max(tx1, tx2));
+  }
+
+  if (Math.abs(direction.z) < 0.0001) {
+    if (origin.z < minZ || origin.z > maxZ) return undefined;
+  } else {
+    const tz1 = (minZ - origin.z) / direction.z;
+    const tz2 = (maxZ - origin.z) / direction.z;
+    tMin = Math.max(tMin, Math.min(tz1, tz2));
+    tMax = Math.min(tMax, Math.max(tz1, tz2));
+  }
+
+  if (tMax < tMin || tMax < 0) return undefined;
+  return tMin >= 0 ? tMin : tMax;
 }
 
 function resolveCircleBox(position: THREE.Vector3, radius: number, collider: BoxCollider) {
@@ -995,6 +1209,13 @@ function updateProjectiles(delta: number) {
     projectile.life -= delta;
     projectile.mesh.position.addScaledVector(projectile.velocity, delta);
 
+    if (circleIntersectsObstacles(projectile.mesh.position, 0.08)) {
+      spawnImpact(projectile.mesh.position, 4, projectile.fromEnemy ? 0xef476f : 0xd8e2ec);
+      scene.remove(projectile.mesh);
+      game.projectiles.splice(i, 1);
+      continue;
+    }
+
     if (projectile.fromEnemy && projectile.mesh.position.distanceTo(playerPosition) < 0.72) {
       if (damagePlayer(projectile.damage, "The coop has entered its ballistic era.")) {
         spawnImpact(projectile.mesh.position, 8, 0xef476f);
@@ -1019,6 +1240,16 @@ function attack() {
   if (game.attackTimer > 0 || game.phase !== "combat") return;
 
   const weapon = weapons[game.weaponId];
+  if (weapon.kind === "gun") {
+    const gunId = game.weaponId as GunWeaponId;
+    if (game.reloadWeaponId === gunId) return;
+    if (game.ammo[gunId] <= 0) {
+      startReload();
+      return;
+    }
+    game.ammo[gunId] -= 1;
+  }
+
   game.attackTimer = weapon.cooldown;
   game.weaponKick = 1;
 
@@ -1026,8 +1257,31 @@ function attack() {
     performMeleeAttack(weapon);
   } else {
     performGunAttack(weapon);
+    if (isGunWeaponId(game.weaponId) && game.ammo[game.weaponId] <= 0) {
+      startReload();
+    }
   }
   updateHud();
+}
+
+function isGunWeaponId(id: WeaponId): id is GunWeaponId {
+  return id === "pistol" || id === "shotgun" || id === "rifle";
+}
+
+function startReload() {
+  if (game.phase !== "combat" || !isGunWeaponId(game.weaponId)) return false;
+  if (game.reloadWeaponId) return false;
+
+  const weapon = weapons[game.weaponId];
+  const magazineSize = weapon.magazineSize ?? 0;
+  if (game.ammo[game.weaponId] >= magazineSize) return false;
+
+  game.reloadWeaponId = game.weaponId;
+  game.reloadDuration = weapon.reloadTime ?? 1.2;
+  game.reloadTimer = game.reloadDuration;
+  showToast(`${weapon.name} reloading.`);
+  updateHud();
+  return true;
 }
 
 function performMeleeAttack(weapon: Weapon) {
@@ -1075,15 +1329,27 @@ function performGunAttack(weapon: Weapon) {
 
     raycaster.set(origin, shotDirection);
     raycaster.far = weapon.range;
-    const targets = game.chickens.filter((chicken) => chicken.alive).map((chicken) => chicken.body);
+    const targets = game.chickens
+      .filter((chicken) => chicken.alive)
+      .flatMap((chicken) => [chicken.head, chicken.body]);
     const hits = raycaster.intersectObjects(targets, false);
     const hit = hits[0];
+    const obstacleDistance = raycastObstacleDistance(origin, shotDirection, weapon.range);
 
-    if (hit) {
-      const chicken = game.chickens.find((candidate) => candidate.body === hit.object);
+    if (obstacleDistance !== undefined && (!hit || obstacleDistance < hit.distance)) {
+      hitAny = true;
+      spawnTracer(origin, shotDirection, obstacleDistance);
+      spawnImpact(origin.clone().add(shotDirection.clone().multiplyScalar(obstacleDistance)), 5, 0xd8e2ec);
+    } else if (hit) {
+      const chicken = game.chickens.find((candidate) => candidate.body === hit.object || candidate.head === hit.object);
       if (chicken) {
+        const isHeadshot = chicken.head === hit.object;
+        const damage = (weapon.damage + Math.random() * 5) * (isHeadshot ? 2.25 : 1);
         hitAny = true;
-        hurtChicken(chicken, weapon.damage + Math.random() * 5, shotDirection.clone().multiplyScalar(3.2));
+        hurtChicken(chicken, damage, shotDirection.clone().multiplyScalar(3.2));
+        if (isHeadshot) {
+          showFloatingText("HEADSHOT", hit.point.clone().add(new THREE.Vector3(0, 0.28, 0)), "#f9c74f");
+        }
         spawnImpact(hit.point, weapon.id === "shotgun" ? 5 : 9, 0xfff3d0);
       }
     } else {
@@ -1178,7 +1444,9 @@ function updateWeaponRig(delta: number) {
   game.weaponKick = THREE.MathUtils.damp(game.weaponKick, 0, 16, delta);
   const swayX = Math.sin(clock.elapsedTime * 2.1) * 0.012;
   const swayY = Math.cos(clock.elapsedTime * 1.7) * 0.01;
-  weaponRig.position.set(0.55 + swayX, -0.48 + swayY - game.weaponKick * 0.025, -0.9 + game.weaponKick * 0.12);
+  const baseX = game.weaponId === "fists" ? 0 : 0.55;
+  const baseZ = game.weaponId === "fists" ? -0.84 : -0.9;
+  weaponRig.position.set(baseX + swayX, -0.48 + swayY - game.weaponKick * 0.025, baseZ + game.weaponKick * 0.12);
   weaponRig.rotation.x = -game.weaponKick * 0.18;
   weaponRig.rotation.z = Math.sin(clock.elapsedTime * 1.4) * 0.012;
 }
@@ -1393,6 +1661,30 @@ function updateHud() {
   hud.armorText.textContent = `${Math.ceil(game.armor)}`;
   hud.healthBar.style.transform = `scaleX(${THREE.MathUtils.clamp(game.health / game.maxHealth, 0, 1)})`;
   hud.armorBar.style.transform = `scaleX(${THREE.MathUtils.clamp(game.armor / game.maxArmor, 0, 1)})`;
+  updateAmmoHud();
+}
+
+function updateAmmoHud() {
+  const weapon = weapons[game.weaponId];
+  hud.ammoLabel.textContent = "Ammo";
+
+  if (weapon.kind !== "gun" || !isGunWeaponId(game.weaponId)) {
+    hud.ammoText.textContent = "Melee";
+    hud.reloadText.textContent = "";
+    return;
+  }
+
+  const magazineSize = weapon.magazineSize ?? 0;
+  hud.ammoText.textContent = `${game.ammo[game.weaponId]} / ${magazineSize}`;
+
+  if (game.reloadWeaponId === game.weaponId) {
+    const progress = game.reloadDuration > 0 ? 1 - game.reloadTimer / game.reloadDuration : 1;
+    hud.reloadText.textContent = `Reloading ${Math.round(THREE.MathUtils.clamp(progress, 0, 1) * 100)}%`;
+  } else if (game.ammo[game.weaponId] < magazineSize) {
+    hud.reloadText.textContent = "Press R";
+  } else {
+    hud.reloadText.textContent = "";
+  }
 }
 
 function showToast(message: string) {
