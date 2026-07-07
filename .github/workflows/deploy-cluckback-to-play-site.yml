@@ -8,10 +8,25 @@ permissions:
 
 jobs:
   dispatch:
-    name: Notify play.tempeststudios.com.au
+    name: Validate and notify play.tempeststudios.com.au
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check out Cluckback
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Cluckback build
+        run: npm run build
+
       - name: Check dispatch token
         env:
           PLAY_SITE_DISPATCH_TOKEN: ${{ secrets.PLAY_SITE_DISPATCH_TOKEN }}
