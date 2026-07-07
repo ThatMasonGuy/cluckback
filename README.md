@@ -21,6 +21,17 @@ npm run build
 
 Upload the generated `dist/` folder to any static website host.
 
+## Deploy To Play Site
+
+Pushes to `main` and manual workflow runs notify `ThatMasonGuy/play-tempest-studios`
+through a GitHub `repository_dispatch` event. The play-site repo then rebuilds this
+exact Cluckback commit and mounts the output at `/cluckback/app/`.
+
+Required repository secret:
+
+- `PLAY_SITE_DISPATCH_TOKEN`: fine-grained GitHub token with access to
+  `ThatMasonGuy/play-tempest-studios` and Contents read/write permission.
+
 ## Controls
 
 - Mouse: look
