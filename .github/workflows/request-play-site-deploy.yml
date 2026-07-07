@@ -1,9 +1,6 @@
-name: Request Play Site Deploy
+name: Deploy Cluckback to Play Site
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -32,6 +29,7 @@ jobs:
           GAME_REF: ${{ github.ref_name }}
           GAME_REPOSITORY: ${{ github.repository }}
           GAME_RUN_ID: ${{ github.run_id }}
+          PLAY_SITE_REPOSITORY: ThatMasonGuy/play-tempest-studios
         run: |
           cat > payload.json <<JSON
           {
@@ -48,8 +46,18 @@ jobs:
 
           curl --fail-with-body \
             --request POST \
-            --url "https://api.github.com/repos/ThatMasonGuy/play-tempest-studios/dispatches" \
+            --url "https://api.github.com/repos/$PLAY_SITE_REPOSITORY/dispatches" \
             --header "Accept: application/vnd.github+json" \
             --header "Authorization: Bearer $PLAY_SITE_DISPATCH_TOKEN" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
             --data @payload.json
+
+          {
+            echo "### Play site rebuild requested"
+            echo ""
+            echo "- Game: \`cluckback\`"
+            echo "- Repository: \`$GAME_REPOSITORY\`"
+            echo "- Ref: \`$GAME_REF\`"
+            echo "- Commit: \`$GAME_SHA\`"
+            echo "- Target: \`$PLAY_SITE_REPOSITORY\`"
+          } >> "$GITHUB_STEP_SUMMARY"

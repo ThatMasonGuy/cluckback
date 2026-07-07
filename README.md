@@ -23,9 +23,10 @@ Upload the generated `dist/` folder to any static website host.
 
 ## Deploy To Play Site
 
-Pushes to `main` and manual workflow runs notify `ThatMasonGuy/play-tempest-studios`
-through a GitHub `repository_dispatch` event. The play-site repo then rebuilds this
-exact Cluckback commit and mounts the output at `/cluckback/app/`.
+Run the **Deploy Cluckback to Play Site** GitHub Action from this repository.
+It notifies `ThatMasonGuy/play-tempest-studios` through a GitHub
+`repository_dispatch` event. The play-site repo then rebuilds this exact
+Cluckback commit and mounts the output at `/cluckback/app/`.
 
 Required repository secret:
 
