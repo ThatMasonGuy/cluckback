@@ -20,6 +20,12 @@ Open the local Vite URL, enter **Play**, and click **Start Wave 1**.
 
 In local standalone development without Firebase env values, Cluckback uses local storage for guest stats and local mock global totals. To test against the real Tempest Studios Firebase project, copy `.env.example` to `.env.local` and fill the `VITE_FIREBASE_*` values.
 
+## Request Changes
+
+Cluckback development is driven by public GitHub issues. Open a feature request or gameplay tuning issue before adding new work so the request has a clear player-facing goal, acceptance notes, and room for maintainer triage.
+
+AI-assisted implementation follows the issue thread: the accepted issue is implemented in this repo, verified locally, committed, and then closed with a short summary of what changed. Keep secrets, private service keys, and account-specific data out of issues.
+
 ## In-Game Routes
 
 - `/`: game home page with global stat banners

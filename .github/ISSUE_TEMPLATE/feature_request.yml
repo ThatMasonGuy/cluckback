@@ -1,0 +1,49 @@
+name: Feature or gameplay request
+description: Request a player-facing Cluckback change for AI-assisted implementation.
+title: "[Request]: "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cluckback development is issue-led. Describe one clear player-facing change so it can be triaged, implemented, verified, and closed.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Player-facing goal
+      description: What should feel different to the player?
+      placeholder: Example: Make early knife chickens easier to read before they attack.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current behavior
+      description: What happens now?
+    validations:
+      required: true
+  - type: textarea
+    id: desired
+    attributes:
+      label: Desired behavior
+      description: What should happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance checks
+      description: What should be tested before this issue is closed?
+      placeholder: |
+        - Build passes with npm run build.
+        - The local Vite app can start Wave 1.
+        - The changed behavior is visible during play.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Extra context
+      description: Screenshots, clips, balancing notes, or related issues.
+    validations:
+      required: false
