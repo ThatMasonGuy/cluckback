@@ -16,7 +16,16 @@ npm install
 npm run dev
 ```
 
-Open the local Vite URL and click **Start Wave 1**.
+Open the local Vite URL, enter **Play**, and click **Start Wave 1**.
+
+In local standalone development without Firebase env values, Cluckback uses local storage for guest stats and local mock global totals. To test against the real Tempest Studios Firebase project, copy `.env.example` to `.env.local` and fill the `VITE_FIREBASE_*` values.
+
+## In-Game Routes
+
+- `/`: game home page with global stat banners
+- `/game`: playable Three.js arena
+- `/stats`: current guest or account stats
+- `/leaderboard`: highest-wave account leaderboard
 
 ## Build For Hosting
 
@@ -40,6 +49,11 @@ It validates the Cluckback build with Node.js 24, then notifies
 `ThatMasonGuy/play-tempest-studios` through a GitHub `repository_dispatch`
 event. The play-site repo rebuilds this exact Cluckback commit and mounts the
 output at `/cluckback/app/`.
+
+The play-site build injects the shared Firebase Web App env into this build so
+the mounted game can reuse Tempest Studios Auth and write Firestore stats.
+See [`docs/stats-and-hosting.md`](docs/stats-and-hosting.md) for the data model,
+local fallback behavior, and Firestore paths.
 
 Required repository secret:
 
