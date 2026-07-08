@@ -341,6 +341,11 @@ body.is-game-route .app-nav {
   color: #fff8e8;
 }
 
+.leaderboard-row.is-local {
+  border-color: rgba(249, 199, 79, 0.26);
+  background: rgba(249, 199, 79, 0.08);
+}
+
 .empty-row {
   padding: 26px 18px;
   color: rgba(255, 248, 232, 0.64);

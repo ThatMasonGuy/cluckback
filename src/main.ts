@@ -11,6 +11,7 @@ type GamePhase = "shop" | "combat" | "gameover";
 type AppRoute = "home" | "game" | "stats" | "leaderboard";
 type WeaponId = "fists" | "knife" | "pistol" | "shotgun" | "rifle";
 type GunWeaponId = "pistol" | "shotgun" | "rifle";
+type UpgradeId = "damageTraining" | "magazineRig" | "combatBoots" | "armorPlating";
 type ChickenGear = "peck" | "knife" | "pistol" | "rifle";
 
 interface Weapon {
@@ -36,8 +37,21 @@ interface ShopItem {
   kind: "weapon" | "service";
   unlockWave: number;
   description: string;
+  statusLabel?: () => string;
+  buyLabel?: () => string;
   owned?: () => boolean;
   buy: () => boolean;
+}
+
+interface UpgradeDefinition {
+  id: UpgradeId;
+  name: string;
+  basePrice: number;
+  priceGrowth: number;
+  unlockWave: number;
+  maxRank: number;
+  description: string;
+  toast: string;
 }
 
 interface Chicken {
@@ -171,6 +185,10 @@ const playerRadius = 0.72;
 const playerHeight = 1.72;
 const gravity = 17.5;
 const jumpVelocity = 6.8;
+const baseMaxArmor = 80;
+const baseWalkSpeed = 6.15;
+const baseSprintSpeed = 8.5;
+const gunWeaponIds: GunWeaponId[] = ["pistol", "shotgun", "rifle"];
 
 const weapons: Record<WeaponId, Weapon> = {
   fists: {
@@ -242,6 +260,49 @@ const weapons: Record<WeaponId, Weapon> = {
   },
 };
 
+const upgradeDefinitions: Record<UpgradeId, UpgradeDefinition> = {
+  damageTraining: {
+    id: "damageTraining",
+    name: "Butcher Drills",
+    basePrice: 780,
+    priceGrowth: 560,
+    unlockWave: 9,
+    maxRank: 5,
+    description: "Post-rifle practice that adds 14% damage per rank to every weapon.",
+    toast: "Damage drills complete. The coop noticed.",
+  },
+  magazineRig: {
+    id: "magazineRig",
+    name: "Magazine Rig",
+    basePrice: 920,
+    priceGrowth: 640,
+    unlockWave: 9,
+    maxRank: 4,
+    description: "Larger magazines and faster reloads for pistols, shotguns, and rifles.",
+    toast: "Magazine rig upgraded. Reload anxiety reduced.",
+  },
+  combatBoots: {
+    id: "combatBoots",
+    name: "Combat Boots",
+    basePrice: 860,
+    priceGrowth: 620,
+    unlockWave: 10,
+    maxRank: 3,
+    description: "Move faster between crates and armed poultry formations.",
+    toast: "Boots upgraded. Running from chickens is still strategy.",
+  },
+  armorPlating: {
+    id: "armorPlating",
+    name: "Apron Plating",
+    basePrice: 1_040,
+    priceGrowth: 760,
+    unlockWave: 11,
+    maxRank: 4,
+    description: "Raises max armor by 25 per rank and adds armor immediately.",
+    toast: "Apron plating reinforced.",
+  },
+};
+
 const game = {
   phase: "shop" as GamePhase,
   wave: 1,
@@ -250,9 +311,10 @@ const game = {
   health: 100,
   maxHealth: 100,
   armor: 0,
-  maxArmor: 80,
+  maxArmor: baseMaxArmor,
   weaponId: "fists" as WeaponId,
   ownedWeapons: new Set<WeaponId>(["fists"]),
+  upgrades: createEmptyUpgradeRanks(),
   chickens: [] as Chicken[],
   projectiles: [] as Projectile[],
   particles: [] as Particle[],
@@ -430,10 +492,28 @@ function renderStats(snapshot: CluckbackStatsSnapshot) {
     appUi.statsGrid.append(card);
   }
 
-  appUi.leaderboardNote.textContent = snapshot.leaderboardSource === "firestore"
-    ? "Guests contribute to global totals, but only signed-in accounts can appear here."
-    : "Local development mode is showing this device only. Configure Firebase env values to test the shared leaderboard.";
+  appUi.leaderboardNote.textContent = leaderboardNote(snapshot);
   renderLeaderboard(snapshot);
+}
+
+function leaderboardNote(snapshot: CluckbackStatsSnapshot) {
+  if (snapshot.auth.syncStatus === "error") {
+    return `Leaderboard sync issue: ${snapshot.auth.error ?? "Firestore rejected the leaderboard request"}. Your best score is still shown locally.`;
+  }
+
+  if (snapshot.leaderboardSource === "local") {
+    return "Local development mode is showing this device only. Configure Firebase env values to test the shared leaderboard.";
+  }
+
+  if (snapshot.auth.status === "authed") {
+    return "Shared account leaderboard. Your account best appears immediately while Firestore syncs.";
+  }
+
+  if (snapshot.auth.status === "guest") {
+    return "Guests contribute to global totals. Your local best appears here on this device; sign in on Tempest Studios to publish it.";
+  }
+
+  return "Loading shared leaderboard...";
 }
 
 function renderLeaderboard(snapshot: CluckbackStatsSnapshot) {
@@ -442,7 +522,7 @@ function renderLeaderboard(snapshot: CluckbackStatsSnapshot) {
   if (snapshot.leaderboard.length === 0) {
     const empty = document.createElement("div");
     empty.className = "empty-row";
-    empty.textContent = "No account leaderboard entries yet. Somebody has to make poultry history first.";
+    empty.textContent = "No high scores yet. Somebody has to make poultry history first.";
     appUi.leaderboardRows.append(empty);
     return;
   }
@@ -450,6 +530,7 @@ function renderLeaderboard(snapshot: CluckbackStatsSnapshot) {
   snapshot.leaderboard.forEach((entry, index) => {
     const row = document.createElement("div");
     row.className = "leaderboard-row";
+    row.classList.toggle("is-local", entry.uid === "local-device");
 
     const rank = document.createElement("strong");
     rank.textContent = `#${index + 1}`;
@@ -749,15 +830,10 @@ function refreshWeaponModel() {
       weaponParts.push(hand);
     }
   } else if (game.weaponId === "knife") {
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.46), materials.weaponGrip);
-    grip.position.set(0.1, -0.1, 0.16);
-    grip.rotation.x = -0.42;
-
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.72), materials.knife);
-    blade.position.set(0.1, 0.02, -0.32);
-    blade.rotation.x = -0.42;
-    blade.scale.x = 0.72;
-    weaponParts.push(grip, blade);
+    const knife = createKnifeModel(1.55);
+    knife.position.set(0.1, -0.08, 0.08);
+    knife.rotation.set(-0.42, 0.04, 0.08);
+    weaponParts.push(knife);
   } else {
     const bodyLength = game.weaponId === "shotgun" ? 0.95 : game.weaponId === "rifle" ? 1.18 : 0.58;
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, bodyLength), materials.weaponDark);
@@ -818,16 +894,18 @@ function resetGame() {
   game.score = 0;
   game.health = game.maxHealth;
   game.armor = 0;
+  game.maxArmor = baseMaxArmor;
   game.weaponId = "fists";
   game.ownedWeapons = new Set<WeaponId>(["fists"]);
+  game.upgrades = createEmptyUpgradeRanks();
   game.attackTimer = 0;
   game.shopStartCooldownTimer = 0;
   game.reloadTimer = 0;
   game.reloadDuration = 0;
   game.reloadWeaponId = null;
-  game.ammo.pistol = weapons.pistol.magazineSize ?? 12;
-  game.ammo.shotgun = weapons.shotgun.magazineSize ?? 6;
-  game.ammo.rifle = weapons.rifle.magazineSize ?? 30;
+  for (const id of gunWeaponIds) {
+    game.ammo[id] = currentMagazineSize(id);
+  }
   primaryFireHeld = false;
   game.totalKills = 0;
   game.waveKills = 0;
@@ -1060,19 +1138,9 @@ function createBeakMesh() {
 
 function addChickenGearModel(group: THREE.Group, gear: ChickenGear) {
   if (gear === "knife") {
-    const knife = new THREE.Group();
+    const knife = createKnifeModel();
     knife.position.set(0.68, 0.9, -0.16);
     knife.rotation.set(0.18, -0.58, -0.44);
-
-    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.1, 0.3), materials.weaponGrip);
-    handle.position.z = 0.12;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.46), materials.knife);
-    blade.position.z = -0.26;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.12, 4), materials.knife);
-    tip.position.z = -0.55;
-    tip.rotation.x = -Math.PI / 2;
-
-    knife.add(handle, blade, tip);
     group.add(knife);
   }
 
@@ -1086,6 +1154,22 @@ function addChickenGearModel(group: THREE.Group, gear: ChickenGear) {
     barrel.position.set(0.56, 1.06, -0.88);
     group.add(gun, barrel);
   }
+}
+
+function createKnifeModel(scale = 1) {
+  const knife = new THREE.Group();
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.09 * scale, 0.1 * scale, 0.3 * scale), materials.weaponGrip);
+  handle.position.z = 0.12 * scale;
+
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.045 * scale, 0.06 * scale, 0.46 * scale), materials.knife);
+  blade.position.z = -0.26 * scale;
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.045 * scale, 0.12 * scale, 4), materials.knife);
+  tip.position.z = -0.55 * scale;
+  tip.rotation.x = -Math.PI / 2;
+
+  knife.add(handle, blade, tip);
+  return knife;
 }
 
 function tick() {
@@ -1122,8 +1206,7 @@ function updateTimers(delta: number) {
   if (game.reloadWeaponId) {
     game.reloadTimer = Math.max(0, game.reloadTimer - delta);
     if (game.reloadTimer <= 0) {
-      const weapon = weapons[game.reloadWeaponId];
-      game.ammo[game.reloadWeaponId] = weapon.magazineSize ?? game.ammo[game.reloadWeaponId];
+      game.ammo[game.reloadWeaponId] = currentMagazineSize(game.reloadWeaponId);
       game.reloadWeaponId = null;
       game.reloadDuration = 0;
       showToast("Reloaded.");
@@ -1155,7 +1238,7 @@ function updatePlayer(delta: number) {
   if (keys.has("KeyA")) moveIntent.sub(right);
   if (moveIntent.lengthSq() > 0) moveIntent.normalize();
 
-  const targetSpeed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 8.5 : 6.15;
+  const targetSpeed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? currentSprintSpeed() : currentWalkSpeed();
   playerVelocity.lerp(moveIntent.multiplyScalar(targetSpeed), Math.min(1, delta * 12));
   if (keys.has("Space") && playerGrounded) {
     playerVerticalVelocity = jumpVelocity;
@@ -1516,11 +1599,11 @@ function startReload() {
   if (game.reloadWeaponId) return false;
 
   const weapon = weapons[game.weaponId];
-  const magazineSize = weapon.magazineSize ?? 0;
+  const magazineSize = currentMagazineSize(game.weaponId);
   if (game.ammo[game.weaponId] >= magazineSize) return false;
 
   game.reloadWeaponId = game.weaponId;
-  game.reloadDuration = weapon.reloadTime ?? 1.2;
+  game.reloadDuration = currentReloadTime(weapon);
   game.reloadTimer = game.reloadDuration;
   showToast(`${weapon.name} reloading.`);
   updateHud();
@@ -1552,7 +1635,7 @@ function performMeleeAttack(weapon: Weapon) {
     return;
   }
 
-  const damage = weapon.damage + Math.random() * 8;
+  const damage = (weapon.damage + Math.random() * 8) * playerDamageMultiplier();
   hurtChicken(bestChicken, damage, forward.clone().multiplyScalar(4.8));
   spawnImpact(bestChicken.group.position.clone().add(new THREE.Vector3(0, 1.1, 0)), 13, 0xfff3d0);
 }
@@ -1587,7 +1670,7 @@ function performGunAttack(weapon: Weapon) {
       const chicken = game.chickens.find((candidate) => candidate.body === hit.object || candidate.head === hit.object);
       if (chicken) {
         const isHeadshot = chicken.head === hit.object;
-        const damage = (weapon.damage + Math.random() * 5) * (isHeadshot ? 2.25 : 1);
+        const damage = (weapon.damage + Math.random() * 5) * playerDamageMultiplier() * (isHeadshot ? 2.25 : 1);
         hitAny = true;
         hurtChicken(chicken, damage, shotDirection.clone().multiplyScalar(3.2));
         if (isHeadshot) {
@@ -1759,10 +1842,11 @@ function renderShop() {
     const card = document.createElement("article");
     card.className = `shop-card${isLocked ? " is-locked" : ""}${isOwned ? " is-owned" : ""}`;
     const priceLabel = item.price === 0 ? "Included" : moneyFormat.format(item.price);
+    const statusLabel = isOwned ? item.statusLabel?.() ?? "Full" : item.statusLabel?.() ?? priceLabel;
     card.innerHTML = `
       <header>
         <h2>${item.name}</h2>
-        <small>${isOwned ? "Owned" : priceLabel}</small>
+        <small>${statusLabel}</small>
       </header>
       <p>${item.description}</p>
     `;
@@ -1790,7 +1874,7 @@ function renderShop() {
       button.textContent = `${priceLabel} Needed`;
       button.disabled = true;
     } else {
-      button.textContent = item.kind === "weapon" ? "Buy & Equip" : "Buy";
+      button.textContent = item.buyLabel?.() ?? (item.kind === "weapon" ? "Buy & Equip" : "Buy");
       button.addEventListener("click", () => {
         if (item.buy()) {
           renderShop();
@@ -1825,9 +1909,22 @@ function createShopItems(): ShopItem[] {
     owned: () => game.ownedWeapons.has(weapon.id),
     buy: () => buyWeapon(weapon.id),
   }));
+  const upgradeItems = (Object.values(upgradeDefinitions) as UpgradeDefinition[]).map((upgrade): ShopItem => ({
+    id: upgrade.id,
+    name: upgrade.name,
+    price: upgradePrice(upgrade.id),
+    kind: "service",
+    unlockWave: upgrade.unlockWave,
+    description: upgrade.description,
+    statusLabel: () => `Rank ${upgradeRank(upgrade.id)}/${upgrade.maxRank}`,
+    buyLabel: () => `Upgrade ${moneyFormat.format(upgradePrice(upgrade.id))}`,
+    owned: () => upgradeRank(upgrade.id) >= upgrade.maxRank,
+    buy: () => buyUpgrade(upgrade.id),
+  }));
 
   return [
     ...weaponItems,
+    ...upgradeItems,
     {
       id: "heal",
       name: "Patch Up",
@@ -1865,11 +1962,91 @@ function createShopItems(): ShopItem[] {
   ];
 }
 
+function createEmptyUpgradeRanks(): Record<UpgradeId, number> {
+  return {
+    damageTraining: 0,
+    magazineRig: 0,
+    combatBoots: 0,
+    armorPlating: 0,
+  };
+}
+
+function upgradeRank(id: UpgradeId) {
+  return game.upgrades[id];
+}
+
+function upgradePrice(id: UpgradeId) {
+  const definition = upgradeDefinitions[id];
+  return definition.basePrice + upgradeRank(id) * definition.priceGrowth;
+}
+
+function buyUpgrade(id: UpgradeId) {
+  const definition = upgradeDefinitions[id];
+  const rank = upgradeRank(id);
+  if (rank >= definition.maxRank || game.wave < definition.unlockWave) return false;
+
+  const price = upgradePrice(id);
+  if (game.cash < price) return false;
+
+  game.cash -= price;
+  game.upgrades[id] = rank + 1;
+  applyUpgradeEffects(id);
+  showToast(`${definition.toast} Rank ${game.upgrades[id]}/${definition.maxRank}.`);
+  return true;
+}
+
+function applyUpgradeEffects(id: UpgradeId) {
+  if (id === "armorPlating") {
+    game.maxArmor = currentMaxArmor();
+    game.armor = Math.min(game.maxArmor, game.armor + 25);
+  }
+
+  if (id === "magazineRig") {
+    refillOwnedGunAmmo();
+  }
+}
+
+function playerDamageMultiplier() {
+  return 1 + upgradeRank("damageTraining") * 0.14;
+}
+
+function currentMaxArmor() {
+  return baseMaxArmor + upgradeRank("armorPlating") * 25;
+}
+
+function currentWalkSpeed() {
+  return baseWalkSpeed + upgradeRank("combatBoots") * 0.35;
+}
+
+function currentSprintSpeed() {
+  return baseSprintSpeed + upgradeRank("combatBoots") * 0.48;
+}
+
+function currentMagazineSize(id: GunWeaponId) {
+  const baseSize = weapons[id].magazineSize ?? 0;
+  return baseSize + Math.ceil(baseSize * upgradeRank("magazineRig") * 0.18);
+}
+
+function currentReloadTime(weapon: Weapon) {
+  return (weapon.reloadTime ?? 1.2) * Math.max(0.62, 1 - upgradeRank("magazineRig") * 0.08);
+}
+
+function refillOwnedGunAmmo() {
+  for (const id of gunWeaponIds) {
+    if (game.ownedWeapons.has(id)) {
+      game.ammo[id] = currentMagazineSize(id);
+    }
+  }
+}
+
 function buyWeapon(id: WeaponId) {
   const weapon = weapons[id];
   if (game.cash < weapon.price || game.wave < weapon.unlockWave) return false;
   game.cash -= weapon.price;
   game.ownedWeapons.add(id);
+  if (isGunWeaponId(id)) {
+    game.ammo[id] = currentMagazineSize(id);
+  }
   equipWeapon(id);
   showToast(`${weapon.name} acquired. This will escalate poorly.`);
   return true;
@@ -1925,7 +2102,7 @@ function updateAmmoHud() {
     return;
   }
 
-  const magazineSize = weapon.magazineSize ?? 0;
+  const magazineSize = currentMagazineSize(game.weaponId);
   hud.ammoText.textContent = `${game.ammo[game.weaponId]} / ${magazineSize}`;
 
   if (game.reloadWeaponId === game.weaponId) {

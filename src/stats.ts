@@ -169,6 +169,19 @@ function sanitizeLeaderboardEntry(raw: unknown, fallbackUid: string): Leaderboar
   };
 }
 
+function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry) {
+  return (
+    b.bestWaveReached - a.bestWaveReached ||
+    b.bestWaveCleared - a.bestWaveCleared ||
+    b.chickensKilled - a.chickensKilled ||
+    b.playTimeSeconds - a.playTimeSeconds
+  );
+}
+
+function isBetterLeaderboardEntry(candidate: LeaderboardEntry, existing: LeaderboardEntry) {
+  return compareLeaderboardEntries(candidate, existing) < 0;
+}
+
 function readJson<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
@@ -229,6 +242,10 @@ function roundStat(value: number) {
 
 function playerStatsPath(uid: string) {
   return ["users", uid, "cluckback", "stats"] as const;
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  return error instanceof Error ? error.message : fallback;
 }
 
 export class CluckbackStatsService {
@@ -403,6 +420,7 @@ export class CluckbackStatsService {
         syncStatus: "idle",
       };
       await this.flushNow();
+      await this.syncCurrentPlayerLeaderboard();
     } catch (error) {
       this.authState = {
         status: "authed",
@@ -410,7 +428,7 @@ export class CluckbackStatsService {
         displayName: cleanDisplayName(user),
         firestoreEnabled: true,
         syncStatus: "error",
-        error: error instanceof Error ? error.message : "Could not load Cluckback account stats.",
+        error: errorMessage(error, "Could not load Cluckback account stats."),
       };
     }
 
@@ -499,8 +517,10 @@ export class CluckbackStatsService {
     this.authState = { ...this.authState, syncStatus: "syncing" };
     this.notify();
 
-    try {
-      if (hasDelta(this.pendingGlobal)) {
+    let syncError: Error | null = null;
+
+    if (hasDelta(this.pendingGlobal)) {
+      try {
         const bestWaveReached = Math.max(this.globalStats.bestWaveReached, this.pendingGlobal.bestWaveReached);
         const bestWaveCleared = Math.max(this.globalStats.bestWaveCleared, this.pendingGlobal.bestWaveCleared);
         await setDoc(
@@ -515,19 +535,27 @@ export class CluckbackStatsService {
           { merge: true },
         );
         this.pendingGlobal = createEmptyTotals();
+      } catch (error) {
+        syncError = new Error(errorMessage(error, "Could not sync Cluckback global stats."));
       }
+    }
 
-      if (this.currentUser) {
+    if (this.currentUser) {
+      try {
         await this.flushCurrentPlayer();
+      } catch (error) {
+        syncError = new Error(errorMessage(error, "Could not sync Cluckback account stats."));
       }
+    }
 
-      this.authState = { ...this.authState, syncStatus: "idle", error: undefined };
-    } catch (error) {
+    if (syncError) {
       this.authState = {
         ...this.authState,
         syncStatus: "error",
-        error: error instanceof Error ? error.message : "Could not sync Cluckback stats.",
+        error: syncError.message,
       };
+    } else {
+      this.authState = { ...this.authState, syncStatus: "idle", error: undefined };
     }
 
     this.persistLocal();
@@ -541,9 +569,7 @@ export class CluckbackStatsService {
     const pending = sanitizeTotals(this.pendingPlayers[user.uid]);
     if (!hasDelta(pending) || !this.playerStats) return;
 
-    const displayName = cleanDisplayName(user);
     const statsRef = doc(this.firestore, ...playerStatsPath(user.uid));
-    const leaderboardRef = doc(this.firestore, LEADERBOARD_COLLECTION, user.uid);
     const playerStats = this.playerStats;
 
     await setDoc(
@@ -557,6 +583,19 @@ export class CluckbackStatsService {
       },
       { merge: true },
     );
+
+    delete this.pendingPlayers[user.uid];
+    await this.syncCurrentPlayerLeaderboard();
+  }
+
+  private async syncCurrentPlayerLeaderboard() {
+    if (!this.firestore || !this.currentUser || !this.playerStats) return;
+    if (this.playerStats.bestWaveReached <= 0) return;
+
+    const user = this.currentUser;
+    const displayName = cleanDisplayName(user);
+    const leaderboardRef = doc(this.firestore, LEADERBOARD_COLLECTION, user.uid);
+    const playerStats = this.playerStats;
 
     await setDoc(
       leaderboardRef,
@@ -573,33 +612,54 @@ export class CluckbackStatsService {
       },
       { merge: true },
     );
-
-    delete this.pendingPlayers[user.uid];
   }
 
   private snapshot(): CluckbackStatsSnapshot {
     const currentStats = this.playerStats ?? this.guestStats;
-    const localLeaderboard = currentStats.bestWaveReached > 0
-      ? [
-          {
-            uid: "local-device",
-            displayName: this.authState.status === "authed" ? this.authState.displayName : "Local Device",
-            bestWaveReached: currentStats.bestWaveReached,
-            bestWaveCleared: currentStats.bestWaveCleared,
-            chickensKilled: currentStats.chickensKilled,
-            playTimeSeconds: currentStats.playTimeSeconds,
-            runsFinished: currentStats.runsFinished,
-          },
-        ]
-      : [];
 
     return {
       auth: this.authState,
       currentStats,
       guestStats: this.guestStats,
       globalStats: this.globalStats,
-      leaderboard: this.firestore ? this.leaderboard : localLeaderboard,
+      leaderboard: this.visibleLeaderboard(currentStats),
       leaderboardSource: this.firestore ? "firestore" : "local",
+    };
+  }
+
+  private visibleLeaderboard(currentStats: CluckbackTotals) {
+    const localEntry = this.localLeaderboardEntry(currentStats);
+    const rows = this.firestore ? [...this.leaderboard] : [];
+
+    if (localEntry) {
+      const existingIndex = rows.findIndex((entry) => entry.uid === localEntry.uid);
+      if (existingIndex >= 0) {
+        const existing = rows[existingIndex];
+        if (existing && isBetterLeaderboardEntry(localEntry, existing)) {
+          rows[existingIndex] = localEntry;
+        }
+      } else {
+        rows.push(localEntry);
+      }
+    }
+
+    return rows
+      .sort(compareLeaderboardEntries)
+      .slice(0, 25);
+  }
+
+  private localLeaderboardEntry(currentStats: CluckbackTotals): LeaderboardEntry | null {
+    if (currentStats.bestWaveReached <= 0) return null;
+
+    const user = this.authState.status === "authed" ? this.currentUser : null;
+    return {
+      uid: user?.uid ?? "local-device",
+      displayName: user ? this.authState.displayName : "Your Local Best",
+      bestWaveReached: currentStats.bestWaveReached,
+      bestWaveCleared: currentStats.bestWaveCleared,
+      chickensKilled: currentStats.chickensKilled,
+      playTimeSeconds: currentStats.playTimeSeconds,
+      runsFinished: currentStats.runsFinished,
     };
   }
 
