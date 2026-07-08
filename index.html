@@ -27,7 +27,7 @@
         <section id="homePage" class="app-page home-page">
           <div class="home-hero">
             <div class="home-copy">
-              <p class="eyebrow">Desktop 3D Wave Shooter</p>
+              <p class="eyebrow">3D Wave Shooter</p>
               <h1>Cluckback</h1>
               <p class="home-lede">
                 A strange little arena where the chickens arm themselves, your accounting gets worse,
@@ -128,6 +128,19 @@
             <em id="reloadText"></em>
           </div>
           <div id="crosshair" class="crosshair"><span></span></div>
+          <div id="touchControls" class="touch-controls" aria-hidden="true">
+            <div id="touchMoveStick" class="touch-stick touch-stick-move" aria-label="Move control">
+              <span id="touchMoveKnob" class="touch-stick-knob"></span>
+            </div>
+            <div class="touch-actions">
+              <button id="touchReloadButton" class="touch-button touch-reload" type="button" aria-label="Reload"></button>
+              <button id="touchJumpButton" class="touch-button touch-jump" type="button" aria-label="Jump"></button>
+              <button id="touchFireButton" class="touch-button touch-fire" type="button" aria-label="Attack"></button>
+            </div>
+            <div id="touchLookStick" class="touch-stick touch-stick-look" aria-label="Look control">
+              <span id="touchLookKnob" class="touch-stick-knob"></span>
+            </div>
+          </div>
           <div id="damageVignette" class="damage-vignette"></div>
           <div id="shopOverlay" class="shop-overlay">
             <div class="shop-shell">

@@ -95,6 +95,10 @@ interface BoxCollider {
   halfZ: number;
 }
 
+interface TouchStickControl {
+  reset: () => void;
+}
+
 const canvasElement = document.querySelector<HTMLCanvasElement>("#game");
 if (!canvasElement) {
   throw new Error("Missing #game canvas");
@@ -113,6 +117,14 @@ const hud = {
   ammoLabel: mustGet("#ammoLabel"),
   ammoText: mustGet("#ammoText"),
   reloadText: mustGet("#reloadText"),
+  touchControls: mustGet("#touchControls"),
+  touchMoveStick: mustGet("#touchMoveStick"),
+  touchMoveKnob: mustGet("#touchMoveKnob"),
+  touchLookStick: mustGet("#touchLookStick"),
+  touchLookKnob: mustGet("#touchLookKnob"),
+  touchFireButton: mustGet<HTMLButtonElement>("#touchFireButton"),
+  touchJumpButton: mustGet<HTMLButtonElement>("#touchJumpButton"),
+  touchReloadButton: mustGet<HTMLButtonElement>("#touchReloadButton"),
   shopOverlay: mustGet("#shopOverlay"),
   shopKicker: mustGet("#shopKicker"),
   shopTitle: mustGet("#shopTitle"),
@@ -341,12 +353,16 @@ const game = {
 };
 
 const keys = new Set<string>();
+const touchMoveVector = new THREE.Vector2();
+const touchLookVector = new THREE.Vector2();
 const playerVelocity = new THREE.Vector3();
 let playerVerticalVelocity = 0;
 let playerGrounded = true;
 const weaponRig = new THREE.Group();
 const weaponParts: THREE.Object3D[] = [];
 const obstacleColliders: BoxCollider[] = [];
+const touchMoveControl = createTouchStickControl(hud.touchMoveStick, hud.touchMoveKnob, touchMoveVector);
+const touchLookControl = createTouchStickControl(hud.touchLookStick, hud.touchLookKnob, touchLookVector);
 let yaw = 0;
 let pitch = 0;
 let pointerLocked = false;
@@ -427,9 +443,12 @@ function showRoute(route: AppRoute) {
 
   if (route !== "game") {
     primaryFireHeld = false;
+    resetTouchControls();
     releasePointerLock();
+    updateInputMode();
   } else {
     resize();
+    updateInputMode();
   }
 }
 
@@ -562,14 +581,19 @@ const materials = createMaterials();
 buildWorld();
 buildWeaponRig();
 resize();
+updateInputMode();
 renderShop();
 updateHud();
 syncRouteLinks();
 showRoute(currentRoute);
 statsService.subscribe(renderStats);
 statsService.start();
+setupTouchControls();
 
-window.addEventListener("resize", resize);
+window.addEventListener("resize", () => {
+  resize();
+  updateInputMode();
+});
 window.addEventListener("beforeunload", () => {
   void statsService.flushNow();
 });
@@ -613,8 +637,10 @@ window.addEventListener("mouseup", () => {
 window.addEventListener("blur", () => {
   primaryFireHeld = false;
   keys.clear();
+  resetTouchControls();
 });
 canvas.addEventListener("pointerdown", (event) => {
+  if (isTouchControlsEnabled() && event.pointerType === "touch") return;
   if (event.button !== 0 || game.phase !== "combat") return;
   primaryFireHeld = true;
   requestPointerLock();
@@ -754,7 +780,104 @@ function buildWeaponRig() {
   refreshWeaponModel();
 }
 
+function isTouchControlsEnabled() {
+  return window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 820;
+}
+
+function updateInputMode() {
+  const touchEnabled = isTouchControlsEnabled();
+  document.body.classList.toggle("is-touch-device", touchEnabled);
+  hud.touchControls.setAttribute("aria-hidden", touchEnabled && currentRoute === "game" ? "false" : "true");
+  if (!touchEnabled) {
+    resetTouchControls();
+  }
+}
+
+function setupTouchControls() {
+  setupTouchButton(
+    hud.touchFireButton,
+    () => {
+      primaryFireHeld = true;
+      attack();
+    },
+    () => {
+      primaryFireHeld = false;
+    },
+  );
+  setupTouchButton(hud.touchJumpButton, tryJump);
+  setupTouchButton(hud.touchReloadButton, () => {
+    startReload();
+  });
+}
+
+function setupTouchButton(button: HTMLButtonElement, onPress: () => void, onRelease = () => {}) {
+  button.addEventListener("pointerdown", (event) => {
+    if (!isTouchControlsEnabled() || game.phase !== "combat") return;
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    onPress();
+  });
+
+  for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+    button.addEventListener(eventName, (event) => {
+      event.preventDefault();
+      onRelease();
+    });
+  }
+}
+
+function createTouchStickControl(element: HTMLElement, knob: HTMLElement, vector: THREE.Vector2): TouchStickControl {
+  let pointerId: number | null = null;
+
+  const reset = () => {
+    pointerId = null;
+    vector.set(0, 0);
+    knob.style.transform = "";
+  };
+
+  const update = (event: PointerEvent) => {
+    const rect = element.getBoundingClientRect();
+    const maxDistance = Math.max(22, rect.width * 0.5 - 18);
+    const x = THREE.MathUtils.clamp((event.clientX - (rect.left + rect.width * 0.5)) / maxDistance, -1, 1);
+    const y = THREE.MathUtils.clamp((event.clientY - (rect.top + rect.height * 0.5)) / maxDistance, -1, 1);
+    vector.set(x, y);
+    if (vector.lengthSq() > 1) vector.normalize();
+    knob.style.transform = `translate(-50%, -50%) translate(${vector.x * maxDistance}px, ${vector.y * maxDistance}px)`;
+  };
+
+  element.addEventListener("pointerdown", (event) => {
+    if (!isTouchControlsEnabled() || game.phase !== "combat") return;
+    event.preventDefault();
+    pointerId = event.pointerId;
+    element.setPointerCapture(event.pointerId);
+    update(event);
+  });
+
+  element.addEventListener("pointermove", (event) => {
+    if (pointerId !== event.pointerId) return;
+    event.preventDefault();
+    update(event);
+  });
+
+  for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+    element.addEventListener(eventName, (event) => {
+      if ("pointerId" in event && pointerId !== event.pointerId) return;
+      event.preventDefault();
+      reset();
+    });
+  }
+
+  return { reset };
+}
+
+function resetTouchControls() {
+  touchMoveControl.reset();
+  touchLookControl.reset();
+  primaryFireHeld = false;
+}
+
 function requestPointerLock() {
+  if (isTouchControlsEnabled()) return;
   if (pointerLocked || pointerLockBlocked) return;
   if (!canvas.requestPointerLock) {
     enablePointerLockFallback();
@@ -906,7 +1029,7 @@ function resetGame() {
   for (const id of gunWeaponIds) {
     game.ammo[id] = currentMagazineSize(id);
   }
-  primaryFireHeld = false;
+  resetTouchControls();
   game.totalKills = 0;
   game.waveKills = 0;
   game.waveEarnings = 0;
@@ -1183,6 +1306,7 @@ function tick() {
 
   if (game.phase === "combat") {
     statsService.recordPlayTime(delta);
+    updateTouchLook(delta);
     updatePlayer(delta);
     if (primaryFireHeld && game.weaponId === "rifle") {
       attack();
@@ -1225,6 +1349,17 @@ function updateTimers(delta: number) {
   }
 }
 
+function updateTouchLook(delta: number) {
+  if (!isTouchControlsEnabled() || touchLookVector.lengthSq() < 0.0001) return;
+  updateLook(touchLookVector.x * delta * 820, touchLookVector.y * delta * 720);
+}
+
+function tryJump() {
+  if (!playerGrounded) return;
+  playerVerticalVelocity = jumpVelocity;
+  playerGrounded = false;
+}
+
 function updatePlayer(delta: number) {
   camera.getWorldDirection(forward);
   forward.y = 0;
@@ -1236,14 +1371,16 @@ function updatePlayer(delta: number) {
   if (keys.has("KeyS")) moveIntent.sub(forward);
   if (keys.has("KeyD")) moveIntent.add(right);
   if (keys.has("KeyA")) moveIntent.sub(right);
+  if (touchMoveVector.lengthSq() > 0.0001) {
+    moveIntent.addScaledVector(forward, -touchMoveVector.y);
+    moveIntent.addScaledVector(right, touchMoveVector.x);
+  }
   if (moveIntent.lengthSq() > 0) moveIntent.normalize();
 
-  const targetSpeed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? currentSprintSpeed() : currentWalkSpeed();
+  const touchSprint = touchMoveVector.lengthSq() > 0.64;
+  const targetSpeed = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchSprint ? currentSprintSpeed() : currentWalkSpeed();
   playerVelocity.lerp(moveIntent.multiplyScalar(targetSpeed), Math.min(1, delta * 12));
-  if (keys.has("Space") && playerGrounded) {
-    playerVerticalVelocity = jumpVelocity;
-    playerGrounded = false;
-  }
+  if (keys.has("Space")) tryJump();
 
   camera.position.addScaledVector(playerVelocity, delta);
   playerVerticalVelocity -= gravity * delta;
@@ -1797,7 +1934,7 @@ function damagePlayer(amount: number, message: string) {
       game.runActive = false;
       statsService.recordRunFinished({ died: true, waveReached: game.wave });
     }
-    primaryFireHeld = false;
+    resetTouchControls();
     releasePointerLock();
     hud.gameOverTitle.textContent = `Flattened on Wave ${numberFormat.format(game.wave)}`;
     hud.gameOverOverlay.classList.remove("hidden");
@@ -1810,7 +1947,7 @@ function checkWaveComplete() {
   if (game.chickens.some((chicken) => chicken.alive)) return;
 
   game.phase = "shop";
-  primaryFireHeld = false;
+  resetTouchControls();
   statsService.recordWaveCleared(game.wave);
   game.wave += 1;
   game.health = Math.min(game.maxHealth, game.health + 22);

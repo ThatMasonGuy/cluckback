@@ -1,6 +1,6 @@
 # Cluckback
 
-A silly desktop-only 3D wave shooter built with Vite, TypeScript, and Three.js.
+A silly 3D wave shooter built with Vite, TypeScript, and Three.js.
 
 You start with fists, sell defeated chickens for cash, buy sharper and louder tools, then discover the chickens are keeping up with the arms race.
 
@@ -73,3 +73,4 @@ Required repository secret:
 - WASD: move
 - Shift: sprint
 - Escape: release mouse
+- Touch: left stick moves, right stick looks, action buttons attack, jump, and reload
