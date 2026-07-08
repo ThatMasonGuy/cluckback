@@ -316,13 +316,11 @@ function isAppRoute(value: string | undefined): value is AppRoute {
 }
 
 function readRouteFromLocation(): AppRoute {
-  const base = appBasePath();
-  const path = window.location.pathname;
-  const relative = path.startsWith(base) ? path.slice(base.length) : path.replace(/^\/+/, "");
-  const segment = relative.replace(/\/+$/, "").split("/")[0] || "";
+  const segments = window.location.pathname.replace(/\/+$/, "").split("/").filter(Boolean);
+  const segment = segments[segments.length - 1] || "";
 
   for (const [route, routeSegment] of Object.entries(routeSegments) as Array<[AppRoute, string]>) {
-    if (segment === routeSegment) return route;
+    if (routeSegment && segment === routeSegment) return route;
   }
 
   return "home";
