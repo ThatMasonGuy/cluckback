@@ -6,60 +6,152 @@
     <title>Cluckback</title>
   </head>
   <body>
-    <div id="app">
-      <canvas id="game"></canvas>
-      <div id="hud" class="hud">
-        <div class="brand">
-          <strong>Cluckback</strong>
-          <span id="waveLabel">Wave 1</span>
+    <div id="app" class="app-shell">
+      <nav id="appNav" class="app-nav">
+        <a href="/" data-route="home" class="app-brand" aria-label="Cluckback home">
+          <span class="brand-mark">CB</span>
+          <span>
+            <strong>Cluckback</strong>
+            <small id="homeAccountPill">Checking account</small>
+          </span>
+        </a>
+        <div class="app-nav-links">
+          <a href="/" data-route="home">Home</a>
+          <a href="/stats" data-route="stats">Stats</a>
+          <a href="/leaderboard" data-route="leaderboard">Leaderboard</a>
+          <a href="/game" data-route="game" class="nav-play">Play</a>
         </div>
-        <div class="meters">
-          <div class="meter">
-            <span>Health</span>
-            <div><i id="healthBar"></i></div>
-            <b id="healthText">100</b>
+      </nav>
+
+      <main id="pageRoot" class="page-root">
+        <section id="homePage" class="app-page home-page">
+          <div class="home-hero">
+            <div class="home-copy">
+              <p class="eyebrow">Desktop 3D Wave Shooter</p>
+              <h1>Cluckback</h1>
+              <p class="home-lede">
+                A strange little arena where the chickens arm themselves, your accounting gets worse,
+                and every cleared wave feeds the shared Tempest Studios stats board.
+              </p>
+              <div class="home-actions">
+                <a href="/game" data-route="game" class="primary-link">Enter Arena</a>
+                <a href="/leaderboard" data-route="leaderboard" class="secondary-link">View Leaderboard</a>
+              </div>
+            </div>
+            <div class="home-panel">
+              <span class="panel-kicker">Global feed</span>
+              <div class="global-stat-grid">
+                <article>
+                  <span>Total time</span>
+                  <strong id="homeGlobalPlayTime">0s</strong>
+                </article>
+                <article>
+                  <span>Waves cleared</span>
+                  <strong id="homeGlobalWaves">0</strong>
+                </article>
+                <article>
+                  <span>Chickens sold</span>
+                  <strong id="homeGlobalKills">0</strong>
+                </article>
+                <article>
+                  <span>Highest wave</span>
+                  <strong id="homeBestWave">0</strong>
+                </article>
+              </div>
+            </div>
           </div>
-          <div class="meter">
-            <span>Armor</span>
-            <div><i id="armorBar"></i></div>
-            <b id="armorText">0</b>
+        </section>
+
+        <section id="statsPage" class="app-page stats-page hidden">
+          <header class="page-header">
+            <p class="eyebrow">Player continuity</p>
+            <h1>Your Cluckback Stats</h1>
+            <p id="statsAccountLabel">Checking account...</p>
+            <span id="statsSyncLabel" class="sync-pill">Idle</span>
+          </header>
+          <div id="statsGrid" class="stats-grid"></div>
+        </section>
+
+        <section id="leaderboardPage" class="app-page leaderboard-page hidden">
+          <header class="page-header">
+            <p class="eyebrow">Account players only</p>
+            <h1>Highest Waves</h1>
+            <p id="leaderboardNote">Guests contribute to global totals, but only signed-in accounts can appear here.</p>
+          </header>
+          <div class="leaderboard-shell">
+            <div class="leaderboard-head">
+              <span>Rank</span>
+              <span>Player</span>
+              <span>Wave</span>
+              <span>Cleared</span>
+              <span>Kills</span>
+              <span>Time</span>
+            </div>
+            <div id="leaderboardRows" class="leaderboard-rows"></div>
           </div>
-        </div>
-        <div class="readouts">
-          <span id="cashText">$0</span>
-          <span id="weaponText">Fists</span>
-          <span id="enemyText">0 chickens</span>
-        </div>
-      </div>
-      <div id="statusToast" class="status-toast"></div>
-      <div id="ammoPanel" class="ammo-panel">
-        <span id="ammoLabel">Ammo</span>
-        <strong id="ammoText">Melee</strong>
-        <em id="reloadText"></em>
-      </div>
-      <div id="crosshair" class="crosshair"><span></span></div>
-      <div id="damageVignette" class="damage-vignette"></div>
-      <div id="shopOverlay" class="shop-overlay">
-        <div class="shop-shell">
-          <section class="shop-hero">
-            <p id="shopKicker">Poultry liquidation complete</p>
-            <h1 id="shopTitle">Cluckback</h1>
-            <div id="waveSummary" class="wave-summary"></div>
-          </section>
-          <section class="shop-grid" id="shopGrid"></section>
-          <section class="shop-footer">
-            <div id="forecast" class="forecast"></div>
-            <button id="startWaveButton" class="primary-button" type="button">Start Wave</button>
-          </section>
-        </div>
-      </div>
-      <div id="gameOverOverlay" class="game-over-overlay hidden">
-        <div class="game-over-panel">
-          <p>The chickens repossessed your knees.</p>
-          <h2 id="gameOverTitle">Wave 1</h2>
-          <button id="restartButton" class="primary-button" type="button">Try Again</button>
-        </div>
-      </div>
+        </section>
+
+        <section id="gamePage" class="game-page hidden">
+          <canvas id="game"></canvas>
+          <div class="game-route-nav">
+            <button data-route="home" type="button">Home</button>
+            <button data-route="stats" type="button">Stats</button>
+            <button data-route="leaderboard" type="button">Board</button>
+          </div>
+          <div id="hud" class="hud">
+            <div class="brand">
+              <strong>Cluckback</strong>
+              <span id="waveLabel">Wave 1</span>
+            </div>
+            <div class="meters">
+              <div class="meter">
+                <span>Health</span>
+                <div><i id="healthBar"></i></div>
+                <b id="healthText">100</b>
+              </div>
+              <div class="meter">
+                <span>Armor</span>
+                <div><i id="armorBar"></i></div>
+                <b id="armorText">0</b>
+              </div>
+            </div>
+            <div class="readouts">
+              <span id="cashText">$0</span>
+              <span id="weaponText">Fists</span>
+              <span id="enemyText">0 chickens</span>
+            </div>
+          </div>
+          <div id="statusToast" class="status-toast"></div>
+          <div id="ammoPanel" class="ammo-panel">
+            <span id="ammoLabel">Ammo</span>
+            <strong id="ammoText">Melee</strong>
+            <em id="reloadText"></em>
+          </div>
+          <div id="crosshair" class="crosshair"><span></span></div>
+          <div id="damageVignette" class="damage-vignette"></div>
+          <div id="shopOverlay" class="shop-overlay">
+            <div class="shop-shell">
+              <section class="shop-hero">
+                <p id="shopKicker">Poultry liquidation complete</p>
+                <h1 id="shopTitle">Cluckback</h1>
+                <div id="waveSummary" class="wave-summary"></div>
+              </section>
+              <section class="shop-grid" id="shopGrid"></section>
+              <section class="shop-footer">
+                <div id="forecast" class="forecast"></div>
+                <button id="startWaveButton" class="primary-button" type="button">Start Wave</button>
+              </section>
+            </div>
+          </div>
+          <div id="gameOverOverlay" class="game-over-overlay hidden">
+            <div class="game-over-panel">
+              <p>The chickens repossessed your knees.</p>
+              <h2 id="gameOverTitle">Wave 1</h2>
+              <button id="restartButton" class="primary-button" type="button">Try Again</button>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

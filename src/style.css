@@ -26,17 +26,351 @@ html,
 body,
 #app {
   width: 100%;
-  height: 100%;
+  min-height: 100%;
   margin: 0;
-  overflow: hidden;
 }
 
 body {
   min-width: 960px;
+  overflow: auto;
 }
 
 button {
   font: inherit;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.app-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background:
+    linear-gradient(135deg, rgba(249, 199, 79, 0.08), transparent 32%),
+    linear-gradient(225deg, rgba(89, 195, 195, 0.08), transparent 34%),
+    #0f1118;
+}
+
+.app-nav {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 68px;
+  padding: 12px 28px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(12, 13, 18, 0.88);
+  backdrop-filter: blur(18px);
+}
+
+body.is-game-route {
+  overflow: hidden;
+}
+
+body.is-game-route .app-nav {
+  display: none;
+}
+
+.app-brand,
+.app-nav-links,
+.home-actions {
+  display: flex;
+  align-items: center;
+}
+
+.app-brand {
+  gap: 12px;
+  color: #fff8e8;
+  text-decoration: none;
+}
+
+.brand-mark {
+  width: 38px;
+  height: 38px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid rgba(249, 199, 79, 0.42);
+  border-radius: 8px;
+  background: rgba(249, 199, 79, 0.12);
+  color: var(--gold);
+  font-weight: 900;
+}
+
+.app-brand strong,
+.app-brand small {
+  display: block;
+}
+
+.app-brand strong {
+  line-height: 1;
+  font-size: 18px;
+}
+
+.app-brand small {
+  margin-top: 5px;
+  color: rgba(255, 248, 232, 0.62);
+  font-size: 12px;
+}
+
+.app-nav-links {
+  gap: 8px;
+}
+
+.app-nav-links a,
+.game-route-nav button,
+.primary-link,
+.secondary-link {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 900;
+  letter-spacing: 0;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease,
+    background 160ms ease;
+}
+
+.app-nav-links a {
+  padding: 0 14px;
+  color: rgba(255, 248, 232, 0.72);
+}
+
+.app-nav-links a:hover,
+.app-nav-links a.is-active {
+  color: #fff8e8;
+  background: rgba(255, 248, 232, 0.08);
+}
+
+.app-nav-links .nav-play,
+.primary-link {
+  background: linear-gradient(180deg, #ffe08a, #f9b73d);
+  color: #17130b;
+}
+
+.page-root {
+  min-height: calc(100vh - 68px);
+}
+
+.app-page {
+  min-height: calc(100vh - 68px);
+  padding: 56px 28px;
+}
+
+.home-hero,
+.page-header,
+.stats-grid,
+.leaderboard-shell {
+  width: min(1160px, calc(100vw - 56px));
+  margin: 0 auto;
+}
+
+.home-hero {
+  min-height: calc(100vh - 180px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 420px;
+  align-items: center;
+  gap: 48px;
+}
+
+.eyebrow,
+.panel-kicker {
+  margin: 0 0 12px;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.home-copy h1,
+.page-header h1 {
+  margin: 0;
+  font-size: clamp(52px, 8vw, 108px);
+  line-height: 0.9;
+  letter-spacing: 0;
+}
+
+.home-lede,
+.page-header p {
+  max-width: 660px;
+  margin: 22px 0 0;
+  color: rgba(255, 248, 232, 0.76);
+  font-size: 18px;
+  line-height: 1.65;
+}
+
+.home-actions {
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.primary-link,
+.secondary-link {
+  padding: 0 22px;
+}
+
+.secondary-link {
+  border: 1px solid var(--line);
+  color: rgba(255, 248, 232, 0.78);
+  background: rgba(255, 248, 232, 0.06);
+}
+
+.primary-link:hover,
+.secondary-link:hover,
+.game-route-nav button:hover {
+  transform: translateY(-1px);
+}
+
+.home-panel,
+.leaderboard-shell {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(28, 30, 39, 0.88), rgba(13, 14, 19, 0.86));
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.3);
+}
+
+.home-panel {
+  padding: 24px;
+}
+
+.global-stat-grid,
+.stats-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.global-stat-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.global-stat-grid article,
+.stat-card {
+  min-height: 116px;
+  padding: 18px;
+  border: 1px solid rgba(255, 248, 232, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 248, 232, 0.055);
+}
+
+.global-stat-grid span,
+.stat-card span {
+  display: block;
+  color: rgba(255, 248, 232, 0.62);
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.global-stat-grid strong,
+.stat-card strong {
+  display: block;
+  margin-top: 12px;
+  font-size: 30px;
+  line-height: 1;
+}
+
+.page-header {
+  position: relative;
+  padding-bottom: 28px;
+}
+
+.page-header h1 {
+  font-size: clamp(42px, 6vw, 76px);
+}
+
+.sync-pill {
+  position: absolute;
+  right: 0;
+  bottom: 34px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: rgba(255, 248, 232, 0.72);
+  background: rgba(255, 248, 232, 0.06);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.sync-pill.is-error {
+  border-color: rgba(239, 71, 111, 0.46);
+  color: #ff9fba;
+  background: rgba(239, 71, 111, 0.12);
+}
+
+.stats-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.leaderboard-shell {
+  overflow: hidden;
+}
+
+.leaderboard-head,
+.leaderboard-row {
+  display: grid;
+  grid-template-columns: 72px minmax(220px, 1fr) 110px 110px 110px 120px;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 18px;
+}
+
+.leaderboard-head {
+  color: rgba(255, 248, 232, 0.54);
+  background: rgba(255, 248, 232, 0.06);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.leaderboard-row {
+  min-height: 64px;
+  border-top: 1px solid rgba(255, 248, 232, 0.08);
+  color: rgba(255, 248, 232, 0.86);
+}
+
+.leaderboard-row strong {
+  color: #fff8e8;
+}
+
+.empty-row {
+  padding: 26px 18px;
+  color: rgba(255, 248, 232, 0.64);
+  text-align: center;
+}
+
+.game-page {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #151925;
+}
+
+.game-route-nav {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 15;
+  display: flex;
+  gap: 8px;
+}
+
+.game-route-nav button {
+  min-width: 72px;
+  border: 1px solid var(--line);
+  color: rgba(255, 248, 232, 0.74);
+  background: rgba(13, 14, 19, 0.8);
+  cursor: pointer;
 }
 
 #game {

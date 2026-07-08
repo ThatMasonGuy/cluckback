@@ -1,7 +1,14 @@
 import "./style.css";
 import * as THREE from "three";
+import {
+  CluckbackStatsService,
+  formatBigNumber,
+  formatDuration,
+  type CluckbackStatsSnapshot,
+} from "./stats";
 
 type GamePhase = "shop" | "combat" | "gameover";
+type AppRoute = "home" | "game" | "stats" | "leaderboard";
 type WeaponId = "fists" | "knife" | "pistol" | "shotgun" | "rifle";
 type GunWeaponId = "pistol" | "shotgun" | "rifle";
 type ChickenGear = "peck" | "knife" | "pistol" | "rifle";
@@ -106,12 +113,33 @@ const hud = {
   restartButton: mustGet<HTMLButtonElement>("#restartButton"),
 };
 
+const appUi = {
+  nav: mustGet("#appNav"),
+  pages: {
+    home: mustGet("#homePage"),
+    game: mustGet("#gamePage"),
+    stats: mustGet("#statsPage"),
+    leaderboard: mustGet("#leaderboardPage"),
+  },
+  homeAccountPill: mustGet("#homeAccountPill"),
+  homeGlobalPlayTime: mustGet("#homeGlobalPlayTime"),
+  homeGlobalWaves: mustGet("#homeGlobalWaves"),
+  homeGlobalKills: mustGet("#homeGlobalKills"),
+  homeBestWave: mustGet("#homeBestWave"),
+  statsAccountLabel: mustGet("#statsAccountLabel"),
+  statsSyncLabel: mustGet("#statsSyncLabel"),
+  statsGrid: mustGet("#statsGrid"),
+  leaderboardRows: mustGet("#leaderboardRows"),
+  leaderboardNote: mustGet("#leaderboardNote"),
+};
+
 const moneyFormat = new Intl.NumberFormat("en-AU", {
   style: "currency",
   currency: "AUD",
   maximumFractionDigits: 0,
 });
 const numberFormat = new Intl.NumberFormat("en-AU");
+const statsService = new CluckbackStatsService();
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x161b26);
@@ -235,6 +263,7 @@ const game = {
   waveKills: 0,
   waveEarnings: 0,
   totalKills: 0,
+  runActive: false,
   messageTimer: 0,
   combatGraceTimer: 0,
   playerDamageCooldown: 0,
@@ -263,14 +292,217 @@ let pointerLockBlocked = false;
 let pointerLockWarningShown = false;
 let primaryFireHeld = false;
 
+const routeSegments: Record<AppRoute, string> = {
+  home: "",
+  game: "game",
+  stats: "stats",
+  leaderboard: "leaderboard",
+};
+let currentRoute: AppRoute = readRouteFromLocation();
+
+function appBasePath() {
+  const base = import.meta.env.BASE_URL || "/";
+  return base.endsWith("/") ? base : `${base}/`;
+}
+
+function routePath(route: AppRoute) {
+  const base = appBasePath();
+  const segment = routeSegments[route];
+  return segment ? `${base}${segment}` : base;
+}
+
+function isAppRoute(value: string | undefined): value is AppRoute {
+  return value === "home" || value === "game" || value === "stats" || value === "leaderboard";
+}
+
+function readRouteFromLocation(): AppRoute {
+  const base = appBasePath();
+  const path = window.location.pathname;
+  const relative = path.startsWith(base) ? path.slice(base.length) : path.replace(/^\/+/, "");
+  const segment = relative.replace(/\/+$/, "").split("/")[0] || "";
+
+  for (const [route, routeSegment] of Object.entries(routeSegments) as Array<[AppRoute, string]>) {
+    if (segment === routeSegment) return route;
+  }
+
+  return "home";
+}
+
+function syncRouteLinks() {
+  for (const element of document.querySelectorAll<HTMLElement>("[data-route]")) {
+    const route = element.dataset.route;
+    if (!isAppRoute(route)) continue;
+
+    if (element instanceof HTMLAnchorElement) {
+      element.href = routePath(route);
+    }
+
+    element.classList.toggle("is-active", route === currentRoute);
+  }
+}
+
+function navigateToRoute(route: AppRoute, replace = false) {
+  currentRoute = route;
+  const path = routePath(route);
+  if (window.location.pathname !== path) {
+    if (replace) {
+      window.history.replaceState({}, "", path);
+    } else {
+      window.history.pushState({}, "", path);
+    }
+  }
+  showRoute(route);
+}
+
+function showRoute(route: AppRoute) {
+  currentRoute = route;
+
+  for (const [pageRoute, page] of Object.entries(appUi.pages) as Array<[AppRoute, HTMLElement]>) {
+    page.classList.toggle("hidden", pageRoute !== route);
+  }
+
+  document.body.classList.toggle("is-game-route", route === "game");
+  appUi.nav.classList.toggle("hidden", route === "game");
+  syncRouteLinks();
+
+  if (route !== "game") {
+    primaryFireHeld = false;
+    releasePointerLock();
+  } else {
+    resize();
+  }
+}
+
+function accountLabel(snapshot: CluckbackStatsSnapshot) {
+  if (snapshot.auth.status === "authed") return `Signed in as ${snapshot.auth.displayName}. Stats sync to your Tempest Studios account.`;
+  if (snapshot.auth.status === "guest") return "Playing as a guest. Stats stay on this device, but global totals still sync when Firestore is available.";
+  if (snapshot.auth.status === "local") return "Local development mode. Add Firebase Vite env values to test real account and global sync.";
+  return "Checking Tempest Studios account...";
+}
+
+function syncLabel(snapshot: CluckbackStatsSnapshot) {
+  if (snapshot.auth.syncStatus === "syncing") return "Syncing";
+  if (snapshot.auth.syncStatus === "error") return "Sync issue";
+  if (!snapshot.auth.firestoreEnabled) return "Local only";
+  return snapshot.auth.status === "authed" ? "Account sync" : "Global sync";
+}
+
+function renderStats(snapshot: CluckbackStatsSnapshot) {
+  const stats = snapshot.currentStats;
+  const global = snapshot.globalStats;
+
+  appUi.homeAccountPill.textContent = snapshot.auth.status === "authed"
+    ? snapshot.auth.displayName
+    : snapshot.auth.firestoreEnabled
+      ? "Guest player"
+      : "Local mode";
+  appUi.homeGlobalPlayTime.textContent = formatDuration(global.playTimeSeconds);
+  appUi.homeGlobalWaves.textContent = formatBigNumber(global.wavesCleared);
+  appUi.homeGlobalKills.textContent = formatBigNumber(global.chickensKilled);
+  appUi.homeBestWave.textContent = formatBigNumber(global.bestWaveReached);
+  appUi.statsAccountLabel.textContent = accountLabel(snapshot);
+  appUi.statsSyncLabel.textContent = syncLabel(snapshot);
+  appUi.statsSyncLabel.classList.toggle("is-error", snapshot.auth.syncStatus === "error");
+  appUi.statsSyncLabel.title = snapshot.auth.error ?? "";
+
+  const cards: Array<[string, string]> = [
+    ["Play time", formatDuration(stats.playTimeSeconds)],
+    ["Best wave reached", formatBigNumber(stats.bestWaveReached)],
+    ["Best wave cleared", formatBigNumber(stats.bestWaveCleared)],
+    ["Waves cleared", formatBigNumber(stats.wavesCleared)],
+    ["Chickens sold", formatBigNumber(stats.chickensKilled)],
+    ["Cash earned", moneyFormat.format(stats.cashEarned)],
+    ["Runs started", formatBigNumber(stats.runsStarted)],
+    ["Deaths", formatBigNumber(stats.deaths)],
+    ["Attacks made", formatBigNumber(stats.attacksMade)],
+    ["Damage dealt", formatBigNumber(stats.damageDealt)],
+  ];
+
+  appUi.statsGrid.innerHTML = "";
+  for (const [label, value] of cards) {
+    const card = document.createElement("article");
+    card.className = "stat-card";
+
+    const labelElement = document.createElement("span");
+    labelElement.textContent = label;
+    const valueElement = document.createElement("strong");
+    valueElement.textContent = value;
+
+    card.append(labelElement, valueElement);
+    appUi.statsGrid.append(card);
+  }
+
+  appUi.leaderboardNote.textContent = snapshot.leaderboardSource === "firestore"
+    ? "Guests contribute to global totals, but only signed-in accounts can appear here."
+    : "Local development mode is showing this device only. Configure Firebase env values to test the shared leaderboard.";
+  renderLeaderboard(snapshot);
+}
+
+function renderLeaderboard(snapshot: CluckbackStatsSnapshot) {
+  appUi.leaderboardRows.innerHTML = "";
+
+  if (snapshot.leaderboard.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-row";
+    empty.textContent = "No account leaderboard entries yet. Somebody has to make poultry history first.";
+    appUi.leaderboardRows.append(empty);
+    return;
+  }
+
+  snapshot.leaderboard.forEach((entry, index) => {
+    const row = document.createElement("div");
+    row.className = "leaderboard-row";
+
+    const rank = document.createElement("strong");
+    rank.textContent = `#${index + 1}`;
+    const player = document.createElement("strong");
+    player.textContent = entry.displayName;
+
+    for (const value of [
+      rank,
+      player,
+      textCell(formatBigNumber(entry.bestWaveReached)),
+      textCell(formatBigNumber(entry.bestWaveCleared)),
+      textCell(formatBigNumber(entry.chickensKilled)),
+      textCell(formatDuration(entry.playTimeSeconds)),
+    ]) {
+      row.append(value);
+    }
+
+    appUi.leaderboardRows.append(row);
+  });
+}
+
+function textCell(value: string) {
+  const element = document.createElement("span");
+  element.textContent = value;
+  return element;
+}
+
 const materials = createMaterials();
 buildWorld();
 buildWeaponRig();
 resize();
 renderShop();
 updateHud();
+syncRouteLinks();
+showRoute(currentRoute);
+statsService.subscribe(renderStats);
+statsService.start();
 
 window.addEventListener("resize", resize);
+window.addEventListener("beforeunload", () => {
+  void statsService.flushNow();
+});
+window.addEventListener("popstate", () => showRoute(readRouteFromLocation()));
+document.addEventListener("click", (event) => {
+  const routeElement = (event.target as Element | null)?.closest<HTMLElement>("[data-route]");
+  const route = routeElement?.dataset.route;
+  if (!isAppRoute(route)) return;
+
+  event.preventDefault();
+  navigateToRoute(route);
+});
 window.addEventListener("mousemove", (event) => {
   if (game.phase !== "combat") return;
   if (!pointerLocked && !pointerLockBlocked) return;
@@ -559,6 +791,11 @@ function refreshWeaponModel() {
 function startWave() {
   if (game.phase !== "shop" || game.shopStartCooldownTimer > 0) return;
 
+  if (!game.runActive) {
+    game.runActive = true;
+    statsService.recordRunStarted(game.wave);
+  }
+
   game.phase = "combat";
   primaryFireHeld = false;
   game.reloadTimer = 0;
@@ -577,6 +814,7 @@ function startWave() {
 
 function resetGame() {
   game.phase = "shop";
+  game.runActive = false;
   game.wave = 1;
   game.cash = 0;
   game.score = 0;
@@ -854,9 +1092,15 @@ function addChickenGearModel(group: THREE.Group, gear: ChickenGear) {
 
 function tick() {
   const delta = Math.min(clock.getDelta(), 0.033);
+  if (currentRoute !== "game") {
+    renderer.render(scene, camera);
+    return;
+  }
+
   updateTimers(delta);
 
   if (game.phase === "combat") {
+    statsService.recordPlayTime(delta);
     updatePlayer(delta);
     if (primaryFireHeld && game.weaponId === "rifle") {
       attack();
@@ -1252,6 +1496,7 @@ function attack() {
 
   game.attackTimer = weapon.cooldown;
   game.weaponKick = 1;
+  statsService.recordAttack();
 
   if (weapon.kind === "melee") {
     performMeleeAttack(weapon);
@@ -1376,7 +1621,9 @@ function spawnTracer(origin: THREE.Vector3, direction: THREE.Vector3, range: num
 }
 
 function hurtChicken(chicken: Chicken, damage: number, knockback: THREE.Vector3) {
+  const damageDealt = Math.min(chicken.health, damage);
   chicken.health -= damage;
+  statsService.recordDamage(damageDealt);
   chicken.group.position.add(knockback.multiplyScalar(0.055));
   chicken.body.material = new THREE.MeshStandardMaterial({ color: 0xffc4c4, roughness: 0.62 });
   window.setTimeout(() => {
@@ -1393,6 +1640,7 @@ function hurtChicken(chicken: Chicken, damage: number, knockback: THREE.Vector3)
 function killChicken(chicken: Chicken) {
   chicken.alive = false;
   scene.remove(chicken.group);
+  statsService.recordKill(chicken.cashValue);
   game.waveKills += 1;
   game.totalKills += 1;
   game.cash += chicken.cashValue;
@@ -1464,6 +1712,10 @@ function damagePlayer(amount: number, message: string) {
 
   if (game.health <= 0) {
     game.phase = "gameover";
+    if (game.runActive) {
+      game.runActive = false;
+      statsService.recordRunFinished({ died: true, waveReached: game.wave });
+    }
     primaryFireHeld = false;
     releasePointerLock();
     hud.gameOverTitle.textContent = `Flattened on Wave ${numberFormat.format(game.wave)}`;
@@ -1478,6 +1730,7 @@ function checkWaveComplete() {
 
   game.phase = "shop";
   primaryFireHeld = false;
+  statsService.recordWaveCleared(game.wave);
   game.wave += 1;
   game.health = Math.min(game.maxHealth, game.health + 22);
   game.shopStartCooldownTimer = 1.6;

@@ -13,6 +13,7 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "firebase": "^12.15.0",
     "three": "^0.181.2"
   },
   "devDependencies": {
@@ -21,6 +22,8 @@
     "vite": "^7.2.7"
   },
   "allowScripts": {
+    "@firebase/util@1.15.1": true,
+    "protobufjs@7.6.5": true,
     "esbuild@0.27.7": true
   }
 }
